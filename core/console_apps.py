@@ -43,17 +43,19 @@ APPS_CONSOLE_NAME = 'Frontier_Console_Atelier'
 # principale + une variante compacte a poser pres des containers (tri /
 # rafraichissement d'ecran sans traverser la base). Un seul arbre =
 # memoire et reglages partages, aucune duplication de logique.
-# (nom, modele dans @models2/Entities/Decorations/, icone d'inventaire,
-#  id prefere, recette). L'icone est le nom d'un asset du bundle
-# itemicons : `StandConsole_C06` y existe sans etre utilisee par un bloc
-# vanilla (verifie via UnityPy), d'ou une icone propre pour la compacte.
+# (nom, chemin de modele complet, icone d'inventaire, id prefere, recette,
+#  taille en blocs). La console principale utilise le modele custom du
+# bundle `modelsFrontier` (2x2x1) ; le modele vanilla models2 reste intact
+# pour ne rien casser lors des mises a jour du jeu. L'icone est le nom d'un
+# asset du bundle itemicons (CustomIcon).
 CONSOLES = (
     (APPS_CONSOLE_NAME,
-     'Sci-Fi_InteriorPack/ScifiComputerTablePrefab', 'ScifiComputerTable',
-     207, 'Electronics: 5\n    PlasticMaterial: 10'),
+     '@modelsFrontier/ConsoleAtelierFrontierPrefab', 'Frontier_Console_Atelier',
+     207, 'Electronics: 5\n    PlasticMaterial: 10', '2,1,1'),
     ('Frontier_Console_Atelier_Petite',
-     'Consoles/StandConsole_C06_Prefab', 'StandConsole_C06',
-     208, 'Electronics: 3\n    PlasticMaterial: 6'),
+     '@modelsFrontier/ConsoleAtelierPetitePrefab',
+     'Frontier_Console_Atelier_Petite',
+     208, 'Electronics: 3\n    PlasticMaterial: 6', '1,1,1'),
 )
 LCD_PAGE_LINES = 12             # lignes par page de scroll
 LCD_SCROLL_S = 5                # secondes entre deux pages (CallLater)
@@ -136,15 +138,15 @@ BLOCK = """{{ +Block Id: {bid}, Name: {name}
   Group: cpgCrewStationHuman
   Material: metallight
   Shape: ModelEntity
-  Model: @models2/Entities/Decorations/{model}
+  Model: {model}
   DropMeshfile: Entities/Misc/DropContainerNewPrefab
   Place: Free
   Info: bki{name}, display: true
   Category: Devices
   AllowPlacingAt: "Base,MS", display: true
-  SizeInBlocks: "1,1,1", display: true
+  SizeInBlocks: "{size}", display: true
   EnergyIn: 1, type: int, display: true, formatter: Watt
-  BlockColor: "255,215,120"
+  BlockColor: "220,220,220"
   ShowBlockName: true
   StackSize: 10
 }}"""
@@ -366,21 +368,22 @@ def _merge_blocks(blocks_text: str) -> tuple:
                re.findall(r'^\{ \+?Block Id: (\d+),', out, re.M))
     # unicite par NOM : un bloc deja present (et donc deja pose en jeu)
     # n'est jamais reecrit — couleurs et reglages du joueur preserves
-    for nom, model, icone, pref, _recette in CONSOLES:
+    for nom, model, icone, pref, _recette, size in CONSOLES:
         if f'Name: {nom}' in out:
             continue
         bid = pref if pref not in used else \
             next(i for i in range(136, 2048) if i not in used)
         used.add(bid)
         out = out.rstrip('\n') + '\n\n' + \
-            BLOCK.format(bid=bid, name=nom, model=model, icone=icone) + '\n'
+            BLOCK.format(bid=bid, name=nom, model=model, icone=icone,
+                         size=size) + '\n'
         added += 1
     return out, added
 
 
 def _merge_templates(templates_text: str) -> tuple:
     out, added = templates_text, 0
-    for nom, _model, _icone, _pref, recette in CONSOLES:
+    for nom, _model, _icone, _pref, recette, _size in CONSOLES:
         if f'+Template Name: {nom}' in out:
             continue
         out = out.rstrip('\n') + '\n\n' + \

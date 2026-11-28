@@ -117,7 +117,9 @@ _RETIRED_POI_GROUPS = (
 
 # Distance minimale du START. 4000/2500 échouait sur les planètes saturées
 # (195 POI natifs sur GUEN 49863 : seules les bases alliées se plaçaient).
-_POI_AVOID = {"hostile": 2000, "ally": 1200}
+# 2000/1200 échouait encore sur Akua (classe 2, 87 POI, 12 non placés —
+# vecu 23/11) : 1500/900 + IsImportant pour dégager de la place.
+_POI_AVOID = {"hostile": 1500, "ally": 900}
 
 # Rayon de patrouille des vaisseaux planetaires : sans lui, le moteur
 # patrouille a l'echelle de la planete (vanille : « Default patrol area is
@@ -319,6 +321,7 @@ def _poi_group_block(gname: str, prefab: str, faction: str, hostile: bool) -> st
         "          Faction: " + faction + "\n"
         "          NoShieldReload: true\n"
         "          CountMinMax: [ 1, 1 ]\n"
+        "          IsImportant: true\n"
         "          LevelMod: 0\n"
         "          InitPower: "
         + ("false" if gname == _STARTER_MINE[0] else "true") + "\n"
@@ -402,6 +405,11 @@ def _poi_entries_block(groups: tuple, style: dict) -> str:
         out.append(
             e + "GroupName: " + gname + "\n"
             + c + "Faction: " + faction + "\n"
+            # PAS de `FactionTerritory: [All]` : teste le 23/11, il perturbe
+            # la carte de territoires et fait echouer les POI natifs (Talon
+            # d'Akua : mission settlement, archery, guard tower x5).
+            # IsImportant : 2000 essais au lieu de 100 (decompile SSG).
+            + c + "IsImportant: True\n"
             # relie la base a son stock de drones (schema GS_ConflictArid)
             + c + "DroneBaseSetup: "
             + _FACTION_DRONE_SETUP.get(faction, "DroneBaseSetup") + "\n"
@@ -561,14 +569,25 @@ def _spawn_entries() -> list:
 CONFLICT_SKIP: set = set()
 
 
+def _surface_yaml(scenario: Path, name: str) -> Path:
+    """Fichier POIs d'un playfield de surface : `playfield_static.yaml`, sinon
+    `playfield.yaml` (legacy — Frontier-FR : 3 playfields Planet/Moon n'ont que
+    celui-la, vecu 23/11)."""
+    d = Path(scenario) / "Playfields" / name
+    st = d / "playfield_static.yaml"
+    return st if st.is_file() else d / "playfield.yaml"
+
+
 def conflict_playfields(scenario: Path) -> list:
-    """Playfields du scénario visés : planètes ET lunes (dossiers
-    Playfields/* dont le playfield_static.yaml porte
-    `PlayfieldType: Planet` ou `Moon`)."""
+    """Playfields du scénario visés : planètes ET lunes (static ou legacy
+    `playfield.yaml` dont `PlayfieldType` vaut Planet ou Moon)."""
     out = []
-    for path in sorted((scenario / "Playfields").glob("*/playfield_static.yaml")):
-        name = path.parent.name
-        if name.startswith(("+", ".")) or ".bak" in path.name:
+    for pfdir in sorted((scenario / "Playfields").glob("*")):
+        name = pfdir.name
+        if not pfdir.is_dir() or name.startswith(("+", ".")):
+            continue
+        path = _surface_yaml(scenario, name)
+        if ".bak" in path.name or not path.is_file():
             continue
         try:
             text = path.read_text("utf-8", errors="replace")
@@ -666,10 +685,22 @@ def _poi_style(text: str) -> dict:
 
 
 def _poi_zone(text: str, style: dict) -> tuple:
-    """(fin de l'en-tête POIs/Random, fin de la zone) ou (None, None)."""
-    m = re.search(r"(?m)^ *POIs:[ \t]*\n[ \t]*Random:[ \t]*\n", text)
-    if m is None:
+    """(fin de l'en-tête POIs/Random, fin de la zone) ou (None, None).
+
+    Lignes vides et commentaires entre `POIs:` et `Random:` sont toleres :
+    4 playfields de Frontier-FR les portent (vecu 23/11 : Onyx,
+    ContAr1a95, Story_Instance_TashVision, TemperatePlateauStory) et la
+    passe les sautait en silence (0 base, 0 mine).
+
+    Plusieurs blocs `POIs:` : on prend le DERNIER (Hothouse/MoonForest en
+    portent un premier vide, puis le vrai ; le parseur retient le dernier).
+    Insérer dans le premier = entrees sans effet."""
+    matches = list(re.finditer(
+        r"(?m)^ *POIs:[ \t]*\n(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*Random:[ \t]*\n",
+        text))
+    if not matches:
         return None, None
+    m = matches[-1]
     indent = len(style["entry"]) - len(style["entry"].lstrip())
     # La zone s'arrete a la 1re CLE de meme niveau ou moins indentee que les
     # entrees : avec `   -  ` (3 espaces), `   FixedPlayerStart:` est a 3
@@ -841,7 +872,7 @@ def pass_scale_pois(scenario: Path, factor: float, apply: bool = False,
     rep = {"id": "scale_pois", "factor": factor, "files": 0, "edits": 0,
            "details": []}
     for pfname in (playfields or planet_playfields(scenario)):
-        path = scenario / "Playfields" / pfname / "playfield_static.yaml"
+        path = _surface_yaml(scenario, pfname)
         if not path.is_file():
             continue
         text, eol = read_text_raw(path)
@@ -1240,7 +1271,7 @@ def pass_faction_conflict(scenario: Path, apply: bool = False, store=None,
             rep["edits"] += k
             rep["details"].append("PoiGroups : %d pools Conflict a jour" % k)
     for pfname in (playfields or planet_playfields(scenario)):
-        path = scenario / "Playfields" / pfname / "playfield_static.yaml"
+        path = _surface_yaml(scenario, pfname)
         if not path.exists():
             rep["details"].append(f"{pfname} : absent")
             continue
@@ -1331,6 +1362,17 @@ def pass_faction_conflict(scenario: Path, apply: bool = False, store=None,
 # ---------------------------------------------------------------------------
 _SPACE_ROSTER_SIZE = 6
 
+# Densite des unites spatiales. Valeurs RE2 validees (roster 6, drones 4-8,
+# vaisseaux 1-3). Un scenario plus lourd en structures peut les reduire via
+# ces constantes (monkeypatch dans tools/_conflict_frontier.py) : c'est le
+# levier CPU/AI quand les saccades apparaissent en espace.
+SPACE_DRONE_COUNT = (4, 8)
+SPACE_DRONE_RADIUS = (500, 4000)
+SPACE_DRONE_PURSUIT = 5000
+SPACE_VESSEL_COUNT = (1, 3)
+SPACE_VESSEL_RADIUS = (1500, 3500)
+SPACE_VESSEL_PURSUIT = 8000
+
 _SPACE_DRONES = {
     "Zirax": ("DroneSpaceZiraxLaser", "DroneSpaceZiraxPlasma",
               "DroneSpaceZiraxRocket"),
@@ -1385,13 +1427,15 @@ def _space_drone_block(faction: str, patrol: str) -> str:
         "          - Name: [" + ", ".join(drones) + "]\n"
         "            Faction: " + faction + "\n"
         "            CanNotBeControlledByMasterAI: False\n"
-        "            Count: [4, 8]\n"
-        "            Radius: [500, 4000]\n"
+        "            Count: [" + ", ".join(str(x) for x in SPACE_DRONE_COUNT)
+        + "]\n"
+        "            Radius: [" + ", ".join(str(x) for x in SPACE_DRONE_RADIUS)
+        + "]\n"
         "            Properties:\n"
         "              - Key: AIManPatrolFactions\n"
         '                Value: "' + patrol + '"\n'
         "              - Key: AIManMaxPursuitRange\n"
-        "                Value: 5000\n"
+        "                Value: " + str(SPACE_DRONE_PURSUIT) + "\n"
         "            # conflict:auto")
 
 
@@ -1400,7 +1444,8 @@ def _space_vessel_block(faction: str, patrol: str) -> str:
     return (
         "          - Name: [" + _space_ship(faction) + "]\n"
         "            Faction: " + faction + "\n"
-        "            CountMinMax: [1, 3]\n"
+        "            CountMinMax: [" + ", ".join(
+            str(x) for x in SPACE_VESSEL_COUNT) + "]\n"
         "            Probability: 1\n"
         "            CanNotBeControlledByMasterAI: False\n"
         "            FixedMaxSpeed: [40, 70]\n"
@@ -1409,7 +1454,8 @@ def _space_vessel_block(faction: str, patrol: str) -> str:
         "              DelayBetweenRespawnMinMax: [3600, 3600]\n"
         "              DelayBeforeSelfDestructionMinMax: [3600, 3600]\n"
         "              IsRespawnAfterDestruction: False\n"
-        "              RadiusMinMax: [1500, 3500]\n"
+        "              RadiusMinMax: [" + ", ".join(
+            str(x) for x in SPACE_VESSEL_RADIUS) + "]\n"
         "              Position:\n"
         "                PosXZMinMax: [300, 4000]\n"
         "                PosYMax: 2000\n"
@@ -1426,7 +1472,7 @@ def _space_vessel_block(faction: str, patrol: str) -> str:
         "              - Key: HudDistance\n"
         "                Value: 20000\n"
         "              - Key: AIManMaxPursuitRange\n"
-        "                Value: 8000\n"
+        "                Value: " + str(SPACE_VESSEL_PURSUIT) + "\n"
         "            # conflict:auto")
 
 
@@ -1472,12 +1518,18 @@ def _ensure_space_units(text: str, roster: tuple) -> tuple:
                 cur = None
         if cur is not None:
             blocs.append((cur, len(lignes)))
-        # mise à jour des blocs marqués, ajout des factions absentes
-        presents, repl, add = set(), [], []
+        # mise à jour des blocs marqués, retrait de ceux sortis du roster,
+        # ajout des factions absentes
+        presents, repl, add, drop = set(), [], [], []
         for a, b in blocs:
             corps = "\n".join(lignes[a:b])
             fac = re.search(r"(?m)^[ \t]+Faction: (\w+)", corps)
             if not fac or fac.group(1) not in factions:
+                # blocs NATIFS d'une faction hors roster : intacts. Seuls les
+                # notres (# conflict:auto) sont retires, sinon reduire le
+                # roster laissait leurs unites (vecu 23/11).
+                if "# conflict:auto" in corps:
+                    drop.append((a, b, None))
                 continue
             f = fac.group(1)
             presents.add(f)
@@ -1489,10 +1541,10 @@ def _ensure_space_units(text: str, roster: tuple) -> tuple:
         for f in factions:
             if f not in presents:
                 add.append(maker(f, f).split("\n"))
-        if not repl and not add:
+        if not repl and not add and not drop:
             continue
-        for a, b, want in reversed(repl):
-            lignes[a:b] = want
+        for a, b, want in sorted(repl + drop, key=lambda x: x[0], reverse=True):
+            lignes[a:b] = want if want is not None else []
             n += 1
         if add:
             plat = []
@@ -1504,6 +1556,53 @@ def _ensure_space_units(text: str, roster: tuple) -> tuple:
             n += len(add)
         text = text[:pos] + "\n".join(lignes) + "\n" + text[fin:]
     return text, n
+
+
+def space_patrol_drift(text: str, roster: tuple) -> int:
+    """Blocs de patrouille `# conflict:auto` hors modele : faction hors
+    roster, ou `AIManPatrolFactions` qui ne liste pas la faction du bloc.
+    Independante de la DENSITE (drones/vaisseaux, rayons) : un profil
+    allege n'est pas une derive (vecu 23/11). Les blocs natifs ne sont pas
+    juges : la vanille y met volontairement des listes d'adversaires."""
+    factions = {f[0] for f in roster}
+    n = 0
+    debut = "          - Name: ["
+    for head in ("      - FreeDrones:", "        SpaceVessels:"):
+        if head not in text:
+            continue
+        pos = text.index(head)
+        fin = _section_end(text, pos)
+        lignes = text[pos:fin].split("\n")
+        blocs, cur = [], None
+        for i, ln in enumerate(lignes):
+            if ln.startswith(debut):
+                if cur is not None:
+                    blocs.append((cur, i))
+                cur = i
+            elif cur is not None and ln.strip() \
+                    and not ln.startswith("          ") \
+                    and (len(ln) - len(ln.lstrip())) < 10:
+                blocs.append((cur, i))
+                cur = None
+        if cur is not None:
+            blocs.append((cur, len(lignes)))
+        for a, b in blocs:
+            corps = "\n".join(lignes[a:b])
+            if "# conflict:auto" not in corps:
+                continue
+            fac = re.search(r"(?m)^[ \t]+Faction: (\w+)", corps)
+            if not fac:
+                continue
+            f = fac.group(1)
+            if f not in factions:
+                n += 1
+                continue
+            pm = re.search(r"Key: AIManPatrolFactions[^\n]*\n[ \t]*Value: "
+                           r"\"?([^\"\n]*)", corps)
+            listed = {x.strip() for x in pm.group(1).split(",")} if pm else set()
+            if listed != {f}:
+                n += 1
+    return n
 
 
 def pass_space_conflict(scenario: Path, apply: bool = False, store=None,
@@ -1521,15 +1620,18 @@ def pass_space_conflict(scenario: Path, apply: bool = False, store=None,
             rep["details"].append(f"{pfname} : sans DroneBaseSetup (ignore)")
             continue
         roster = _space_roster(pfname)
-        # garde-fou : la reecriture ne doit JAMAIS perdre de bloc. Comparer la
-        # longueur interdisait une correction LEGITIME plus courte (passer
-        # AIManPatrolFactions des adversaires a la faction du bloc raccourcit
-        # chaque entree : vecu 10/11, 1062 blocs refuses) — on compte les
-        # entrees a la place.
-        avant = text.count("          - Name: [")
+        # garde-fou : la reecriture ne doit JAMAIS perdre une entree NATIVE.
+        # Comparer la longueur interdisait une correction LEGITIME plus courte
+        # (passer AIManPatrolFactions des adversaires a la faction du bloc
+        # raccourcit chaque entree : vecu 10/11, 1062 blocs refuses).
+        # Les blocs marques `# conflict:auto` (les notres) sont exclus du
+        # compte : reduire le roster les retire volontairement (vecu 23/11).
+        natifs = (text.count("          - Name: [")
+                  - text.count("# conflict:auto"))
         text, n = _ensure_space_units(text, roster)
-        if n and text.count("          - Name: [") < avant:
-            rep["details"].append(f"{pfname} : ABANDON (entrees perdues)")
+        if n and (text.count("          - Name: [")
+                  - text.count("# conflict:auto")) < natifs:
+            rep["details"].append(f"{pfname} : ABANDON (entrees natives perdues)")
             continue
         if not n:
             continue
@@ -1957,6 +2059,10 @@ def _mine_entry(gname: str, faction: str, hostile: bool, ores: tuple,
     return (
         e + "GroupName: " + gname + "\n"
         + c + "Faction: " + faction + "\n"
+        # Une mine ne revendique PAS de territoire : 7 a 13 par planete, les
+        # laisser en Territory: true (defaut) bloquait des POI natifs
+        # (vecu 23/11 : POI Talon d'Akua non places).
+        + c + "Territory: False\n"
         + c + "IsImportant: True\n"
         + c + "CountMinMax: [ 1, 1 ]\n"
         + c + "DroneProb: " + str(defense["prob"]) + "\n"
@@ -2035,7 +2141,7 @@ def pass_rare_resources(scenario: Path, apply: bool = False, store=None,
     epargnees = 0
     for pfname in (playfields if playfields is not None
                    else planet_playfields(scenario)):
-        path = scenario / "Playfields" / pfname / "playfield_static.yaml"
+        path = _surface_yaml(scenario, pfname)
         if not path.is_file():
             continue
         text, eol = read_text_raw(path)
@@ -2098,7 +2204,7 @@ def pass_mine_pois(scenario: Path, apply: bool = False, store=None,
     tous = [f for f, _, _ in _active_factions()]
     for pfname in (playfields if playfields is not None
                    else planet_playfields(scenario)):
-        path = scenario / "Playfields" / pfname / "playfield_static.yaml"
+        path = _surface_yaml(scenario, pfname)
         if not path.is_file():
             continue
         text, eol = read_text_raw(path)

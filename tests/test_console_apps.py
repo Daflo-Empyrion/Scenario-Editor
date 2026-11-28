@@ -479,7 +479,7 @@ def test_deux_consoles_memes_fonctions(scenario):
     dlg = _read(scenario, 'Content/Configuration/Dialogues.ecf')
     assert len(CONSOLES) == 2
     models, icones = [], []
-    for nom, model, icone, pref, _rec in CONSOLES:
+    for nom, model, icone, pref, _rec, _size in CONSOLES:
         assert f'Name: {nom}\n' in blocks or f'Name: {nom} ' in blocks
         assert f'+Template Name: {nom}' in tpl
         assert re.search(rf'\{{\s*\+\s*Block Id: {pref}, Name: {nom}', blocks)
@@ -488,8 +488,9 @@ def test_deux_consoles_memes_fonctions(scenario):
         assert f'CustomIcon: {icone}' in blocks
     # modeles ET icones DIFFERENTS pour le meme comportement
     assert len(set(models)) == 2 and len(set(icones)) == 2
-    assert 'Consoles/StandConsole_C06_Prefab' in models
-    assert 'StandConsole_C06' in icones
+    assert '@modelsFrontier/ConsoleAtelierFrontierPrefab' in models
+    assert '@modelsFrontier/ConsoleAtelierPetitePrefab' in models
+    assert 'Frontier_Console_Atelier_Petite' in icones
     # un seul arbre : le DialogueState des deux blocs est identique
     assert blocks.count('DialogueState: Frontier_AppAtelier\n') == 2
     assert dlg.count('{ +Dialogue Name: Frontier_AppAtelier\n') == 1

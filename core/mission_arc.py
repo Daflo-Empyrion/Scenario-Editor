@@ -149,6 +149,10 @@ def _action(ms: Dict, i: int, a: Dict) -> str:
             out += ["              - " + v for v in a[champ]]
     if a.get("amount"):
         out.append("            Amount: " + str(a["amount"]))
+    if a.get("value"):
+        # `DialogOption` : Value = numero d'option (1-based) du bloc de
+        # dialogue nomme dans Names.
+        out.append("            Value: " + str(a["value"]))
     # SetTimer = duree en SECONDES, decrementee de TimerRate toutes les
     # TimerRate secondes ; l'action se complete quand le compteur atteint 0
     # (action minuteur : CompletedFloatAmount / NotifyIncrementDecrement...).
@@ -174,8 +178,10 @@ def _chapter(ms: Dict) -> str:
            "    NoSkip: true",
            "    Activatable: " + ms.get("activatable", "Always"),
            "    Visibility: " + ms.get("visibility", "Always"),
-           "    PlayerLevel: 1",
+           "    PlayerLevel: " + str(ms.get("level", 1)),
            "    Description: " + _token(ms, "Desc")]
+    if ms.get("group"):
+        out.append("    Group: " + ms["group"])
     if ms.get("prereq"):
         out.append("    RewardedChapters:")
         out.append("      - " + ms["prereq"])
@@ -193,6 +199,10 @@ def _chapter(ms: Dict) -> str:
             out += ["          - " + v for v in act["types"]]
         if act.get("amount"):
             out.append("        Amount: " + str(act["amount"]))
+        if act.get("value"):
+            out.append("        Value: " + str(act["value"]))
+        if act.get("popup"):
+            out.append("        PopupActivatesChapter: 'true'")
         if act.get("trigger_distance"):
             out.append("        TriggerDistance: " + str(act["trigger_distance"]))
         if act.get("notify"):
@@ -203,16 +213,58 @@ def _chapter(ms: Dict) -> str:
         # `Preamble` ne s'affiche que si StartMessage est vide ou commence par
         # `mbox` : briefing plein ecran.
         out.append("    Preamble: " + _token(ms, "Pre"))
+    if ms.get("start_dialogue"):
+        # `dlg;<Nom>|<sec>` ouvre un bloc de `Dialogues.ecf` a l'activation du
+        # chapitre, sans PNJ a placer.
+        out.append("    StartMessage: dlg;" + ms["start_dialogue"] + "|")
+    if ms.get("visible_on_start"):
+        out.append("    VisibleOnStartPlayfields:")
+        out += ["      - " + v for v in ms["visible_on_start"]]
+    if ms.get("hide_tasks"):
+        out.append("    HideTasks: true")
+    if ms.get("repeat") is not None:
+        # `RepeatConditions: NumRepeats: N` : idiome des chapitres
+        # « mission disponible » de RE2, qui bornent les re-declenchements.
+        out.append("    RepeatConditions:")
+        out.append("      NumRepeats: " + str(ms["repeat"]))
     out.append("    Tasks:")
     for i, t in enumerate(ms.get("tasks") or (), 1):
         out.append("      - TaskTitle: " + _token(ms, "T%d" % i))
         out.append("        Actions:")
         for j, a in enumerate(t.get("actions") or (), 1):
             out.append(_action(ms, (i - 1) * 10 + j, a).rstrip("\n"))
+        if t.get("start_text"):
+            # Consigne radio au demarrage de la tache : le joueur sait quoi
+            # faire sans rouvrir le PDA (`mbox;<sec>|<jeton>`, idiome vanilla).
+            out.append("        StartMessage: mbox;20|" + _token(ms, "T%dC" % i))
+        if t.get("start_dialogue"):
+            # Dialogue ouvert au DEMARRAGE de la tache (idiome
+            # `SM_TalesOfTash_Init` de RE2) : permet un choix en cours de
+            # mission sans PNJ dans un prefab.
+            out.append("        StartMessage: dlg;" + t["start_dialogue"] + "|")
+        if t.get("ops"):
+            for cle, lignes in t["ops"].items():
+                out.append("        " + cle + ":")
+                out += ["          - '" + l + "'" for l in lignes]
+        # Recompenses de tache (largage `DropBox`, `AirDrop`...) : le seul
+        # precedent du corpus est Default Base Attack.
+        for r in t.get("rewards") or ():
+            out.append("        Rewards:")
+            out.append("          - Type: " + r["type"])
+            if r.get("air_drop"):
+                out.append("            AirDrop: True")
+            if r.get("drop_range"):
+                out.append("            DropRange: " + str(r["drop_range"]))
+            if r.get("drop_box"):
+                out.append("            DropBox: [ " + ", ".join(
+                    '"%s"' % v for v in r["drop_box"]) + " ]")
+            break  # une seule recompense de tache par tache
     if ms.get("ops"):
         for cle, lignes in ms["ops"].items():
             out.append("    " + cle + ":")
-            out += ["      - " + l for l in lignes]
+            # Guillemets obligatoires : `SpawnDrone: 3; ...` demarre comme un
+            # mapping YAML s'il est laisse nu (le corpus utilise `>-`).
+            out += ["      - '" + l + "'" for l in lignes]
     if ms.get("rewards"):
         out.append("    Rewards:")
         for r in ms["rewards"]:
@@ -224,11 +276,23 @@ def _chapter(ms: Dict) -> str:
             if r.get("meta"):
                 out.append("        Meta: " + str(r["meta"]))
             if r.get("faction"):
+                # Une ou plusieurs factions (liste) : `Faction:` est une
+                # sequence dans le corpus (Reputation multi-factions).
+                factions = r["faction"]
+                if isinstance(factions, str):
+                    factions = (factions,)
                 out.append("        Faction:")
-                out.append("          - " + r["faction"])
+                out += ["          - " + f for f in factions]
     if ms.get("sound"):
         out.append("    CompletedSound: " + ms["sound"])
-    out.append("    CompletedMessage: norm;25|" + _token(ms, "Done"))
+    if ms.get("activate_next"):
+        # Chaine de chapitres : LE mecanisme utilise par RE2-FR
+        # (`ActivateChapterOnCompletion: pda_<jeton du chapitre suivant>`).
+        out.append("    ActivateChapterOnCompletion: " + ms["activate_next"])
+    if ms.get("done_dialogue"):
+        out.append("    CompletedMessage: dlg;" + ms["done_dialogue"] + "|")
+    else:
+        out.append("    CompletedMessage: norm;25|" + _token(ms, "Done"))
     return "\n".join(out) + "\n"
 
 
@@ -268,6 +332,8 @@ def _rows(ms: Dict) -> List[Tuple[str, str, str]]:
     lignes = [(_token(ms, "Title"), *_paire(ms["title"])),
               (_token(ms, "Desc"), *_paire(ms["desc"])),
               (_token(ms, "Done"), *_paire(ms.get("done", ("", ""))))]
+    if ms.get("group_text"):
+        lignes.append((ms["group"], *_paire(ms["group_text"])))
     if (ms.get("activation") or {}).get("notify"):
         lignes.append((_token(ms, "Notify"), *_paire(ms.get("notify_text", ("", "")))))
     if ms.get("preamble"):
@@ -278,6 +344,8 @@ def _rows(ms: Dict) -> List[Tuple[str, str, str]]:
             n = (i - 1) * 10 + j
             lignes.append((_token(ms, "A%dT" % n), *_paire(a["title"])))
             lignes.append((_token(ms, "A%dD" % n), *_paire(a.get("desc", a["title"]))))
+        if t.get("start_text"):
+            lignes.append((_token(ms, "T%dC" % i), *_paire(t["start_text"])))
     return lignes
 
 

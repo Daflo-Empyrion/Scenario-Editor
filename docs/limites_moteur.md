@@ -908,3 +908,598 @@ absentes (DLC/mod) ou une chirurgie qui demande l'éditeur de playfields.
 - **Correctif** : laisser le radar sur un vaisseau (`AllowPlacingAt: MS`,
   il apparait dans la barre d'armes). Un radar de base fonctionnel exigerait
   un mod client.
+
+## Template non ferme : tout Templates.ecf est avorte (`too many child levels`)
+- **Symptome** : au chargement du scenario, le log client affiche
+  `ECF config Template contains too many child levels in line N -- ECF
+  reading aborted!` puis `Config file Templates missing`, suivi de
+  `NullReferenceException` ; le jeu crashe (vecu 19/11, crash au demarrage
+  de Frontier-FR).
+- **Cause** : un bloc `{ +Template ... }` n'a pas sa derniere accolade
+  fermante — typiquement un template vanilla commente ligne par ligne
+  qu'on reactive a la main : le `# }` final est oublie, les templates
+  suivants deviennent ses enfants et le chargeur atteint un
+  `{ Child Inputs` au niveau 3 (illimite : 2) et jette TOUT le fichier.
+- **Correctif** : verifier l'equilibre des accolades du bloc reactive (le
+  fermer avant tout bloc suivant). Ne jamais reactiver un bloc vanilla sans
+  verifier sa derniere ligne `}`.
+- **Controle** : `core/engine_loaders.py` (profondeur max 2) -> erreur
+  prelaunch ; test `tests/test_launch_check.py`.
+
+## Template d'un item absent : le chargeur avorte TOUS les templates suivants
+- **Symptome** : log client / prelaunch
+  `No item/block with name 'X' existing`, puis les recettes suivantes
+  n'existent plus (le chargeur jette le reste du fichier) ; vecu 19/11 avec
+  `Ketchup`, `BakedPumpkin` et `HotDog` reactives.
+- **Cause** : `{ +Template Name: X }` exige que `X` existe dans
+  ItemsConfig.ecf ou BlocksConfig.ecf DU SCENARIO (la config du scenario
+  remplace celle de la base). Ces trois recettes sont commentees en vanilla
+  justement parce que leurs items n'existent nulle part ; les reactiver est
+  impossible sans creer l'item.
+- **Correctif** : laisser ces templates commentes (ou creer l'item avant de
+  les activer). Un template reactive doit avoir son `Name` present dans les
+  configs du scenario.
+- **Controle** : `core/engine_loaders.py` (resolveur de noms) -> erreur
+  prelaunch ; test `tests/test_engine_loaders.py`.
+
+## Bloc custom : `Mesh-Damage-N` herite du Ref = « Damage model not found »
+- **Symptome** : log client, quatre lignes
+  `Damage model 'Mesh-Damage-0..3' not found on block GeneratorMST4`, et le
+  bloc **ne peut plus etre retire au multi-outil** (vecu 20/11).
+- **Cause** : le bloc herite par `Ref` (generateur vanilla) des cles
+  `Mesh-Damage-1..4: Mesh/D0..D3`. Nos prefabs custom n'ont pas ces noeuds
+  (`Mesh` ne contient que le visuel) : la liste des modeles de degats reste
+  vide, et la destruction du bloc n'aboutit pas.
+- **Correctif** : recreer la structure vanilla dans le prefab custom —
+  noeuds `Mesh/D0..D3` contenant chacun une copie du visuel (le visuel ne
+  reste PAS directement sous `Mesh`) — puis laisser/ecrire les cles
+  `Mesh-Damage-1..4: Mesh/D0..D3`. ⚠ Pointer les cles sur `Mesh` rend le
+  bloc **invisible** a la pose (le moteur masque le noeud qu'il traite
+  comme modele de degats) — vecu 20/11.
+- **Controle** : `core/config_hygiene.py : scan_custom_model_damage` ->
+  avertissement prelaunch nommant le bloc et son `Ref` ; correction
+  automatique `fix_custom_model_damage` ; test
+  `tests/test_launch_check.py`.
+
+## Bloc visible mais introuvable a la visee (debug info vide, inretirable)
+- **Symptome** : le bloc se pose et s'affiche, mais le debug info en le visant
+  n'affiche ni id ni nom, et le multi-outil ne le detruit pas. Les autres
+  blocs (tanks custom, M3) fonctionnent (vecu 20/11, `GeneratorMST4`).
+- **Cause** : le `BoxCollider` du prefab etait sur un enfant nu (sans
+  script). Un collider enfant n'est accepte que s'il porte un composant
+  (comme le `XRefP` du tank fuel) ; sinon la visee et la destruction, qui
+  passent par le collider, ne trouvent pas le bloc.
+- **Correctif** : mettre le `BoxCollider` sur la **racine** du prefab (taille
+  du volume du bloc, centre au milieu du volume), comme le M3 et le tank O2.
+- **Controle** : `tools/check_bundle_prefabs.py` (bundle : collider sur la
+  racine ou porteur d'un script, `Mesh/D0..D3` pour les generateurs, aucun
+  MeshFilter nul) — a lancer apres chaque `BuildFinalBundle`.
+
+## Bloc custom qui flotte de 0,5 m : `ModelOffset` par defaut
+- **Symptome** : le modele custom se pose 0,5 m au-dessus du sol (impression
+  de levitation), alors que son origine est bien au bas du bloc.
+- **Cause** : le moteur applique par defaut `ModelOffset = (0, 0.5, 0)` au
+  modele (`new Vector3(0f, 0.5f, 0f)` dans `BlockShapeModelEntity.FindView`).
+  Un prefab dont le bas est a y=0 est donc rendu de 0,5 a 1,5.
+- **Correctif** : NE PAS toucher `ModelOffset` (il deplace aussi le
+  **squelette de placement** : la console sortait a moitie a gauche et
+  restait centree en hauteur). On garde le defaut et on **decale le modele
+  dans le prefab** pour que son bas soit a `y = -0,5` : le moteur ajoute
+  alors +0,5 et le modele se pose au bas du bloc.
+- **Controle** : test en jeu (pose) ; pas de scan statique possible (le bon
+  decalage depend de l'authoring du prefab).
+
+## Modele de bloc custom « decale dans la boite » : partir d'un prefab vanilla
+- **Symptome** : le modele est decale de 0,5 bloc dans le squelette de
+  placement, quels que soient les offsets essayes (vecu 20/11, console
+  atelier 2x1x1).
+- **Cause** : chaque famille de blocs a sa propre origine de modele. Le
+  prefab vanilla `ConsoleLargeMS02Prefab` (2x1x1) a son modele centre en
+  **X = -0,5** ; un modele centre en X = 0 parait donc decale d'un demi
+  bloc.
+- **Correctif** : construire le prefab final **sur le prefab vanilla de la
+  meme taille** (garder racine, `Colliders`, `MeshShadow`), remplacer
+  seulement les groupes `Mesh/D0..Dn` par le visuel, calibre sur les bornes
+  du modele vanilla. L'origine et le volume sont alors ceux du jeu.
+- **Controle** : `tools/check_bundle_prefabs.py` (prefab present, `Mesh/D0..`,
+  collider racine ou noeud `Colliders`, aucun MeshFilter nul) + test en jeu.
+
+## Eolienne : pas de vent lisible au runtime (mecanisme RE2)
+- **Symptome** : on veut une eolienne qui produise selon le vent ; aucune
+  classe de bloc ne lit `WindSpeed` des playfields.
+- **Cause** : `WindSpeed` (playfield_static.yaml, 0-50) ne pilote que du
+  visuel (nuages, eau `KW_WindSpeed`, herbe). `IPlayfield` (mod API) ne
+  l'expose pas : Name/PlayfieldType/PlanetType/PlanetClass seulement. Le
+  serveur la recopie telle quelle (MethodType).
+- **Correctif** : simuler par le **type de planete** (patron RE2
+  `Eden_WindTurbine*`) : deux blocs idle (NPCDialogue) / active (sans
+  Class, `EnergyIn` negatif) relies par un dialogue qui lit
+  `ModManager.ModApi.ClientPlayfield.PlanetType`, whitelist de biomes, puis
+  `ReplaceBlocks(StructureID, Idle, Active)`. La rotation des pales est un
+  composant du prefab actif (RE2 : Animator ; nous : `SimpleRotateM`), elle
+  ne depend d'aucun script moteur. Voir
+  `ModelsFrontier/WindTurbine/` et la fiche cerveau
+  `eolienne-re2-mecanisme-vent`.
+- **Controle** : test en jeu (gate biome : activer sur une planete
+  autorisee, refus sur Lave/Alien/Barren) ; pas de scan statique.
+
+## FBX Unity : bake_space_transform casse les enfants d'un empty intermediaire
+- **Symptome** : les pales de l'eolienne sortent aplaties et deplacees
+  (pos (0,-8.95,6.85), rot 90 deg) apres l'import Unity ; bornes hors
+  gabarit (Z 12.17 au lieu de 4.5).
+- **Cause** : l'export Blender `bake_space_transform=True` cuit la chaine
+  de parents dans les enfants ; avec un empty intermediaire (Rotor), les
+  enfants portent une transform monde incoherente et les rotations locales
+  (120 deg des pales) sont perdues dans le mauvais espace.
+- **Correctif** : exporter TOUTES les pieces en enfants DIRECTS de la
+  racine (les pales positionnees au moyeu, rotations propres conservees) ;
+  l'empty `Rotor` est recree cote Unity (`SetupWindTurbineFinal`) autour
+  des mesh deja centres au moyeu, et `SimpleRotateM` tourne cet empty
+  (axe Z local = axe Y Blender, face joueur).
+- **Controle** : bounds affichees par `SetupWindTurbine.Setup` (HORS GABARIT
+  si depassement) + `check_bundle_prefabs.py`.
+
+## Cle ECF dupliquee dans un bloc : crash dur au chargement
+- **Symptome** : « ArgumentException: An item with the same key has already
+  been added » puis NRE (ConfigHelper.UpdatePartition) en boucle a
+  l'ouverture du scenario — le jeu ne charge pas (vecu 21/11 :
+  `IsAccessible` en double dans Frontier_WindTurbineIdle, insertions
+  successives d'un script de config).
+- **Cause** : le parseur ECF du jeu stocke chaque propriete par nom dans un
+  dictionnaire ; une propriete declaree deux fois dans le MEME bloc leve
+  l'exception. Notre parseur interne (prelaunch) tolere les doublons et ne
+  voyait donc rien.
+- **Correctif** : retrait de la seconde occurrence + nouveau controle
+  prelaunch `scan_ecf_duplicate_keys` (core/config_hygiene.py, branche
+  hygiene de core/launch_check.py, severity error) : toute propriete
+  declaree 2+ fois dans un bloc — meme niveau d'accolades — est signalee,
+  avec fixer idempotent (`fix_ecf_duplicate_keys`, la premiere occurrence
+  gagne). Un `Name` en entete AVANT la premiere virgule est l'identifiant
+  de l'element (Block/Element/Dialogue) et n'entre pas dans le controle.
+- **Controle** : `python tools/prelaunch_check.py <scenario>` — le scan est
+  dans le bilan hygiene ; test tests/test_launch_check.py
+  (test_hygiene_rules_are_flagged_with_fix + fixers).
+
+## `TextureTable: 5` emprunte la palette de Rise of the Dark Faction
+
+- **Symptome** : apres avoir mis `TextureTable: 5` sur `HullFullLarge`
+  (Id 403), le pinceau des grandes coques n'offre plus que 10 textures
+  (flesh/symelit) et la palette vanilla (couleurs + textures d'origine)
+  a disparu — signale le 22/11.
+- **Cause** : la palette 5 **n'est pas libre** : c'est celle du scenario
+  Eleon **Rise of the Dark Faction** (textures 296-305). RDF l'utilise
+  comme texture de base (`FleshFullLarge` → `Texture: 296` +
+  `TextureTable: 5`, `SymelitArmorLargeBlocks` → `Texture: 299`). Un bloc
+  n'a qu'UNE `TextureTable` : l'assigner remplace la palette par defaut
+  du bloc au lieu de l'enrichir. La doc Frontier affirmait a tort que
+  296-305 n'etaient utilises par aucun bloc vanilla.
+- **Correctif** : retirer `TextureTable: 5` et garder `IsTextureable: true`
+  (palette 0 = couleurs + textures vanilla). Applique le 22/11 a
+  `HullFullLarge` dev + prod (backups `texturetable_20261122`).
+- **Controle** : `core/config_hygiene.py : scan_dark_faction_palette`
+  (warning, branche hygiene de `core/launch_check.py`) — signale tout bloc
+  hors RDF qui emprunte `TextureTable: 5` ; test
+  `tests/test_launch_check.py::test_texture_table_dark_faction_est_signale`.
+
+## `Radius` des Driller : cap moteur a 5
+
+- **Symptome** : log client 5232 au chargement du scenario —
+  `-ERR- Driller id=1481: Radius must be less or equal 5` (vecu 23/11,
+  `DrillAttachmentCVT2Weapon` avec `Radius: 8`). Pas de crash : le
+  moteur refuse la valeur et le forage reste silencieusement au cap.
+- **Cause** : le rayon de creusement d'un item `Class: Driller` est
+  borne a 5 par le moteur (controle de charge au chargement des items).
+  Toute valeur superieure est jetee, sans message en jeu.
+- **Correctif** : garder `Radius` <= 5 sur tout Child `Class: Driller`
+  (applique le 23/11 a `DrillAttachmentCVT2Weapon` : 8 -> 5, dev + prod).
+- **Controle** : `core/config_hygiene.py : scan_driller_radius`
+  (warning, branche hygiene de `core/launch_check.py`) ; test
+  `tests/test_launch_check.py::test_driller_radius_cap_detecte`.
+
+## Bloc sans `Id:` : sa position dans le fichier fixe son Id auto (sauvegardes)
+
+- **Symptome** : au chargement d'une partie existante,
+  `ArgumentException: An item with the same key has already been added.
+  Key: 8191` dans `ActivatorSettings.BatchBuildDevice` (lecture de
+  chunk / structure), puis le chunk est retire et le jeu s'arrete
+  (vecu 23/11 apres ajout des 16 blocs d'armes T2).
+- **Cause** : un bloc modde ne doit PAS porter `Id:` (le moteur refuse
+  `Id >= 2048` : « Not allowed to assign a block id >= 2048 … Please
+  leave the 'Id:' out! »). Sans Id, le moteur attribue un Id auto dans
+  la plage 2048+ **selon l'ordre du fichier**. Inserer des blocs au
+  milieu du fichier decale donc tous les blocs sans Id suivants : les
+  sauvegardes referencees avec les anciens Ids tombent sur des blocs
+  inconnus -> sentinelle 8191 en double -> crash.
+- **Correctif** : **toujours ajouter les nouveaux blocs en FIN de
+  `BlocksConfig.ecf`** (ordre stable pour tout l'existant), et declarer
+  les blocs cibles de `Ref:` AVANT leurs enfants (sinon « Ref declared
+  after »). Applique le 23/11 : 16 blocs T2 deplaces en fin de fichier,
+  retracts avant leurs bases.
+- **Controle** : le chargeur signale deja « Ref: X declare APRES Y »
+  (bilan prelaunch). Aucun controle automatique fiable du decalage
+  d'Ids auto ; regle de travail : ne jamais inserer un bloc sans Id au
+  milieu du fichier.
+
+## Constructeur : un bloc doit etre dans le `ChildBlocks` de son groupe
+
+- **Symptome** : blocs visibles dans l'arbre technologique mais ABSENTS du
+  constructeur (vecu 23/11 sur les 16 armes CV T2).
+- **Cause** : le constructeur liste les blocs par **groupe** : il faut
+  (1) un `TemplateRoot:` pointant vers un **bloc groupe** (bloc invisible
+  `Class: TurretManual`, ex. `TurretMSProjectileBlocks`, PAS un template)
+  et (2) le bloc cite dans le `ChildBlocks:` de ce groupe. Sans
+  `TemplateRoot`, le bloc est son propre root (`previousSession =
+  variableList`) mais reste invisible s'il n'est dans aucun ChildBlocks.
+  L'arbre technologique, lui, ne lit que `TechTreeParent` — d'ou le
+  decalage arbre OK / constructeur vide.
+- **Correctif** : `TemplateRoot: <groupe>` + ajouter le nom du bloc a la
+  liste `ChildBlocks` du groupe. Applique le 23/11 aux 16 blocs T2
+  (Flak rattache a `TurretMSRocketBlocks` comme le vanilla, pas au
+  groupe projectile).
+- **Note** : le cout de craft suit le template du groupe (les variantes
+  d'un groupe partagent la recette). Des couts T2 distincts exigeraient
+  un bloc groupe T2 dedie + son template.
+
+## Entree POI aplatie dans un commentaire : le POI n'existe pas
+
+- **Symptome** : un playfield devrait avoir 2 donjons, en jeu il n'y en a
+  aucun ; le log ne signale RIEN (vecu 23/11 sur
+  `HomeworldArkenian_Inst_Moon`).
+- **Cause** : le script d'insertion a perdu les sauts de ligne — tout le
+  bloc `- GroupName: … / CountMinMax: … / Properties: …` s'est retrouve
+  sur la ligne du marqueur `# Donjons aliens Frontier-FR (15/11)`. Le
+  `#` transforme la ligne entiere en commentaire : le parseur YAML
+  l'ignore, comme n'importe quel commentaire.
+- **Correctif** : reecrire l'entree sur plusieurs lignes (une cle par
+  ligne, indentation des items du playfield).
+- **Controle** : `scan_poi_comment_swallow` (bilan prelaunch, warning) —
+  un commentaire qui contient a la fois une ouverture d'entree
+  (`- GroupName:`/`- Prefab:`/`- Type:`) et une autre cle POI
+  (`CountMinMax:`, `Pos:`, `Properties:`…) est une entree aplatie. Un
+  commentaire normal n'en porte qu'une (0 cas dans la vanille).
+
+## `POIs:` en double dans un playfield : le dernier gagne
+
+- **Symptome** : une passe insere des POI dans un playfield, ils
+  n'apparaissent pas en jeu ; aucune erreur nulle part (vecu 23/11 :
+  Hothouse, MoonForest).
+- **Cause** : ces playfields vanille portent **deux cles `POIs:`** au
+  niveau 0 — la premiere avec un `Random:` vide, la seconde avec la vraie
+  liste. Le parseur retient la **derniere** ; inserer dans la premiere ne
+  produit rien.
+- **Correctif** : viser le **dernier** bloc `POIs:` (meme logique que le
+  parseur). Lignes vides et commentaires entre `POIs:` et `Random:` sont
+  aussi toleres : 4 playfields en portent (Onyx, ContAr1a95,
+  Story_Instance_TashVision, TemperatePlateauStory) et une ancre trop
+  stricte les sautait en silence.
+- **Controle** : tests `test_duplicate_pois_blocks_targets_the_last_one`
+  et `test_pois_header_with_blank_lines_before_random`.
+
+## Prefab importe d'un autre scenario : `IdMapping` au spawn
+
+- **Symptome** : un POI spawne mais des blocs manquent (trous, devices
+  absents) ; le prelaunch liste `IdMapping: '<bloc>' absent de
+  BlocksConfig/ItemsConfig`.
+- **Cause** : un `.epb` embarque sa propre table `BlockIdMapping` avec des
+  noms de blocs du scenario d'origine. Un prefab RE2 (Eden_*, Quantum…)
+  importe tel quel dans Frontier-FR perd tous les blocs non declares.
+  Verifier le prefab avec `EpbBlueprint` ne suffit pas (il mappe les IDs
+  sur la config CIBLE) : c'est la verification IdMapping du prelaunch qui
+  fait foi.
+- **Correctif** : preferer un prefab local equivalent (ex. `R2DroneBase`
+  mappe sur `BA_Xenu_DroneBase`, mines Colonists/Rados sur
+  `BA_CivilExcavationSite`/`BA_CivilMiningHub`), ou importer aussi les
+  blocs manquants (chantier separe).
+
+## Passes de conflit : perimetre des fichiers YAML
+
+- **Symptome** : « tout le scenario » traite, mais quelques playfields
+  restent sans conflit.
+- **Cause** : `conflict_playfields` ne lisait que
+  `playfield_static.yaml` et `space_playfields` que `space_dynamic.yaml`.
+  Frontier-FR a 3 playfields de surface en `playfield.yaml` seul et 11
+  playfields spatiaux legacy (Bro1 Orbites, GS_Ashon2Orbit,
+  LavaEnd/LavaStarter Orbit, SpaceEmpty) dont le `DroneBaseSetup: Fixed:`
+  est ecrit a la main (vaisseaux + waypoints scriptes).
+- **Correctif** : `_surface_yaml()` retombe sur `playfield.yaml` (surface
+  couverte). Les 11 espaces legacy restent hors pipeline : leur schema
+  n'est pas celui de `space_dynamic.yaml`, et leurs vaisseaux sont des
+  elements de script (Bro1/LavaEnd).
+
+## Conflit spatial : densite vs derive (prelaunch)
+
+- **Levier CPU/AI** : le nombre d'unites spatiales se regle par
+  `_SPACE_ROSTER_SIZE`, `SPACE_DRONE_COUNT/RADIUS/PURSUIT` et
+  `SPACE_VESSEL_COUNT/RADIUS/PURSUIT` (`core/conflict_warfare.py`),
+  surchargeables par le script d'application. Frontier-FR est en profil
+  **6 factions, 2 drones fixes + 1 patrouilleur** (~18 unites/secteur)
+  depuis le 23/11 — plus de variete que le profil 4 factions a budget
+  equivalent.
+- **Controle** : `space_patrol_drift()` ne compte que les blocs
+  `# conflict:auto` dont la faction est hors roster ou dont
+  `AIManPatrolFactions` ne liste pas la faction du bloc. Comparer le
+  texte re-rendu (ancien controle) signalait a tort un profil allege
+  comme une derive (565 faux positifs).
+- **Retrait de roster** : `_ensure_space_units` supprime NOS blocs
+  marques des factions sorties ; les blocs natifs (vanille) ne sont
+  jamais touches.
+
+## Bases de faction non placees : saturation, et `FactionTerritory` a NE PAS utiliser
+
+- **Symptome** : des patrouilleurs volent sans base, aucun territoire de
+  faction, aucune erreur au chargement autre que
+  `RandomPlacer PlacePois: POI# 0 <prefab>: Placing FAILED after 2001 max
+  iterations` (vecu 23/11 sur Akua : 5 bases sur 6, 4 mines).
+- **Mesure des trois essais (meme planete, seeds differents)** :
+  - sans rien : 12 non places, dont 1 POI Talon ;
+  - `IsImportant` seul : 17 non places, **aucun Talon** (plantations) ;
+  - avec `FactionTerritory: [All]` : **29 non places, dont les POI de
+    mission Talon** (`BA_AkuaMissionSettlement`, Archery, GuardTower,
+    `BA_TalonBlacksmith01`, `BA_TalonMarket01`) — region.
+  → **`FactionTerritory: [All]` est ECARTE** : il perturbe la carte des
+  territoires et fait echouer les POI natifs. Ne pas le remettre pour
+  « debloquer » une base.
+- **Correctif retenu** : `IsImportant: True` (2000 essais au lieu de 100)
+  + nombres/rayons revus, distances `SpawnPOIAvoid` 1 500/900, petits
+  prefabs locaux, et **`Territory: False` sur les mines** (7 a 13 par
+  planete, elles ne doivent pas revendiquer de territoire).
+- **PIEGE : reduire la densite casse les ancres Talon** (vecu 23/11).
+  `pass_scale_pois(0.6)` sur Akua (88-91 → 68-69 POI) a fait echouer
+  `AkuaMissionSettlement`, `AkuaMissionArchery`, `AkuaMissionGuardTower`
+  et 2 `TalonWood` : les missions sont ancrees sur ces groupes
+  (`SpawnPOINear`), et reduire les remplissages deplace leurs ancres.
+  → Akua est **exemptee du conflit** (`SKIP = {"GS_Akua"}` dans
+  `tools/_conflict_frontier.py`) et reste 100 % native, gisements inclus.
+  Les bases de faction vont sur les 101 autres playfields de surface.
+- **Territoire visible** : `Territory` est **true par defaut** sur
+  `PoiData.RandomPoiData` : des qu'une **base** se pose, elle revendique
+  sa territoire. Les mines sont explicitement `Territory: False`.
+- **Controle** : le log de creation de partie liste
+  `[SSGUIPoi] ... N of M POIs could not be placed` ; compter les lignes
+  `Placing FAILED` et verifier qu'aucun nom Talon n'y figure sur Akua. Le
+  prelaunch ne voit pas ce probleme (placement aleatoire au runtime).
+
+## PDA : une clé au mauvais niveau vide TOUT le PDA (les 3 sens)
+
+**Symptôme** : le scénario se lance mais **le PDA est vide** — aucune
+mission, aucun chapitre. Dans le log client :
+`YamlDotNet: Exception when trying to deserialize from '.../Extras/PDA/PDA.yaml'`
+puis `SerializationException: Property '<X>' not found on type
+'Eleon.Pda.<Niveau>Data'` avec la ligne fautive, puis
+`No or incomplete PDA data`. Aucun crash : le jeu tourne normalement.
+
+**Cause** : `PDA.yaml` est désérialisé en objets typés. Un seul nom de
+propriété inconnu **au niveau où il est écrit** fait rejeter **tout le
+fichier**, pas seulement l'entrée. Trois sens possibles, un par niveau :
+
+| Clé écrite au niveau… | Refusée si | Vu |
+|---|---|---|
+| **Chapitre** (indent 4) | inconnue de `ChapterData` | 23/11 `OnActivatePlayfieldOps` |
+| **Chapitre** (indent 4) | elle n'existe qu'au niveau tâche | 13/11 `OnCompletePdaDataOps` |
+| **Tâche** (indent 8) | inconnue de `TaskData` | 26/11 `Description` (chapitre d'accueil Frontier) |
+
+Le piège du 26/11 est le plus vicieux : `Description` est une clé
+parfaitement légitime **au niveau chapitre**, elle n'existe simplement pas
+sur `TaskData`. Le texte se met dans la `Description` de l'**action** ou
+du **chapitre**.
+
+**Correctif** : `core/config_hygiene.py` porte les trois scans symétriques
+— `scan_pda_chapter_keys`, `scan_pda_task_keys`, `scan_pda_task_level_keys`
+— tous exposés en `severity="error"` dans `prelaunch_check`
+(`_check_hygiene`), donc **avant** chaque lancement. Couverture :
+`tests/test_launch_check.py` (un test par sens, avec les cas sains
+`Names:`/`Faction:` à l'indentation 8 qui ne doivent PAS être signalés).
+Le contrôle du niveau tâche lit l'arbre via `parse_yaml_text` :
+l'indentation seule est ambiguë (les `Names:` des `ChapterActivation` et
+les `Faction:` des `Rewards` vivent aussi à 8 espaces).
+
+## PDA : ce que chaque levier fait vraiment (releve 23/11/2026)
+
+Releve sur les 16 `PDA.yaml` du disque (RE2/ATL/vanille/Base Attack) pour
+ecrire l'arc « La Ligne de Front ». Aucune de ces regles n'est documentee
+par Eleon ; chaque affirmation a un precedent reel dans le corpus.
+
+- **`StartMessage: dlg;<Bloc>|<sec>`** ouvre le dialogue du bloc a
+  l'**activation du chapitre** (ex. `SM_TalesOfTash_Init`,
+  `DF_Empyriopedia_DLC_Init`). La meme cle fonctionne au niveau **tache**
+  (indentation 8 espaces : `SM_TalesOfTash_Init` sous un `TaskTitle`) ; elle
+  part quand la tache devient active. C'est le seul moyen d'avoir un
+  dialogue a choix en cours de mission **sans PNJ a placer dans un prefab**.
+- **`Check: DialogOption`** : `Names:` = nom du **bloc de dialogue**
+  (`{ +Dialogue Name: X`), `Value:` = numero d'**option** 1-based cliquee
+  (`Value: 0` = bloc sans option, donc « ouvert »). Le bloc doit exister
+  dans `Dialogues.ecf` ET etre atteint par un `OptionNext_N` — sinon le
+  check ne part JAMAIS, sans une ligne au log (mission muette).
+- **`Check: InventoryOpenedPoi`** : `Names:` = nom du **conteneur a
+  l'interieur du POI** (nom de bloc, ex. `ContainerMS04Large`, ou nom pose
+  dans le prefab, ex. `Tank2`, `Excavation Site`), **jamais** le
+  `GroupName` du POI. Aucun `Types:`/`Amount:` dans le corpus : on ne peut
+  pas « ouvrir le coffre du POI X » sans connaitre le nom interne de son
+  conteneur.
+- **`Check: ItemsPickedUp`** : `Types:` = id d'item (`Token:<meta>` accepte),
+  `Amount:` = nombre. `Names:` n'est jamais utilise.
+- **`Check: SubjectKilled`** : `Names:` = **Entity** d'`EClassConfig.ecf`
+  (`ZiraxMinigun`, `DroneSmallFast01Minigun`...), jamais `Types:`.
+- **Recompenses** : les seuls `Type:` du corpus sont `XP`, `UP`,
+  `Reputation`, `ReputationTarget`, `LevelTarget`, `LevelIncrease`,
+  `DropBox`. **Il n'existe pas de `Type: Item`** (Default Base Attack donne
+  un item avec `Item:`/`Count:` sans `Type:`, forme unique sur tout le
+  disque) : pour remettre un objet, passer par `AddItem(...)` dans un
+  `Execute` de dialogue. L'argent n'est pas une recompense non plus :
+  `Player.Credit += n` dans un `OptionExecute`.
+- **`AttackWave`/`WaveStart`** exige `Target:` = une **base fixe du
+  playfield** (`Target: BaseAttackStarterBaseT7` dans Default Base Attack,
+  declaree dans `playfield_static.yaml`). Sur nos playfields (aucune base
+  fixe) la vague ne part pas. Pour un siege : `OnActivatePlayfieldOps` +
+  `SpawnDrone: N; <EClass>; NearPlayer` (ou `AttackStructureNearPlayer`,
+  `AttackNamedPOI; <nom>`). Les 3 champs suffisent ; la forme longue ajoute
+  `; cible; faction;bool;bool`.
+- **Chaine de chapitres** : sur le chapitre precedent,
+  `ActivateChapterOnCompletion: pda_<jeton du suivant>` **et**
+  `RewardedChapters: [meme jeton]` ; le suivant est
+  `Activatable: WhenRewarded`. `Visibility: Never` ne bloque pas
+  l'activation par `DialogOption` (idiome des chapitres a choix de RE2).
+- **Ops en YAML** : `- SpawnDrone: 3; ...` en scalaire nu se relit comme un
+  **mapping** (`SpawnDrone: "3; ..."`) par PyYAML comme par le parseur du
+  jeu. Le corpus utilise `>-` ; l'ecriture par passe met la ligne entre
+  apostrophes.
+- **`OnActivatePlayfieldOps` n'existe QU'AU NIVEAU TACHE** (8 espaces).
+  Ecrit sous un chapitre, YamlDotNet jette TOUT le fichier — « Property
+  'OnActivatePlayfieldOps' not found on type 'Eleon.Pda.ChapterData' » puis
+  « No or incomplete PDA data » — et le jeu tourne avec un **PDA vide**,
+  aucune mission, sans crash (vecu 23/11, premier jet de « La Ligne de
+  Front »). `scan_pda_task_keys` ne l'avait pas vu (liste recopiee incomplete
+  en dur) : il lit desormais `core/pda/schema.TASK_ADVANCED_KEYS`.
+- **Dialogue de chapitre sur activation par PROXIMITE = boucle** : un
+  `StartMessage: dlg;` de chapitre dont l'activation est `NearPoi` /
+  `NearUnit` / `NearResource` rejoue A CHAQUE evaluation du check, qui reste
+  vrai tant que le joueur est dans le rayon : fermer le dialogue et bouger le
+  rouvre sans fin (vecu 23/11 en jeu, « La Ligne de Front I »). Idiome
+  correct (celui de RE2 pour « MISSION AVAILABLE ») : un **chapitre-palier
+  sans dialogue** — activation par proximite + `PopupActivatesChapter` +
+  `NotifyMessage`, `RepeatConditions` borne, et sur sa tache
+  `OnCompletePdaDataOps: ChapterData: <lui-meme>;Activatable;Never;` — qui
+  chaine (`ActivateChapterOnCompletion`) le chapitre de mission porteur du
+  dialogue. Une activation par `PlayfieldTypeEntered` ou `DialogOption` est
+  un evenement, donc sans boucle.
+- - **PDA par SAUVEGARDE** : le jeu copie `Extras/PDA/PDA.yaml` + `PDA.csv`
+  dans `Saves/Games/<partie>/PDA/` et lit CETTE copie. Modifier le scénario
+  n'atteint donc **pas** une partie existante : le log montre
+  `-ERR- YamlDotNet: Exception when trying to deserialize from '.../
+  Saves/Games/<partie>/PDA/PDA.yaml'` puis « No or incomplete PDA data »,
+  même si le fichier du scénario est bon (vecu 23/11). Deux façons de
+  tester un nouveau PDA : **nouvelle partie**, ou copier
+  `Extras/PDA/PDA.yaml` et `PDA.csv` du scénario dans le dossier `PDA/` de
+  la sauvegarde (sauvegarder l'ancien couple avant). Les *dialogues* ne
+  sont pas copiés : ils restent lus dans `Content/Configuration/`.
+- **Controle** : `scan_pda_missing_dialogues` (prelaunch) signale tout
+  dialogue cite par nos chapitres `pda_FL*` et absent de
+  `Dialogues.ecf` — c'est le seul symptome totalement silencieux au log.
+  `scan_pda_chapter_keys` compare chaque cle de niveau chapitre au schema
+  `core/pda/schema.py` : c'est l'autre facon de vider le PDA sans erreur
+  visible cote joueur (une cle inconnue = fichier entier rejete).
+
+## Templates (`Templates.ecf`) : clés, défauts et lecture (relevé 25/11/2026)
+
+Relevé dans le **décompile du moteur** (`RegistryStack` : `LoadTemplates` →
+`ParseTemplate`), recoupé avec les 384 templates du scénario et les 382 de la
+vanille.
+
+| Clé | Règle moteur |
+|---|---|
+| `CraftTime` | **obligatoire** — absent ⇒ `Template must have a CraftTime property.` : le chargeur jette, la boucle avorte et **tous les templates suivants sont perdus** (déjà contrôlé par le bilan via `core/engine_loaders.py`) |
+| `OutputCount` | entier, défaut **1** |
+| `BaseItem` | booléen, défaut **false** |
+| `DeconOverride` | énumération, défaut **Standard** (recettes de déconstruction) |
+| `Tooltip` | texte libre |
+| `Target` | **défaut `LargeC` si la clé est ABSENTE** ; découpée sur les **virgules** ⇒ ensemble de stations |
+| `CraftTool` | nom d'**item** (pas un bloc), résolu en identifiant |
+| `Inputs` | `item: quantité` ; **quantité négative refusée** (erreur fatale, déjà contrôlée), **`0` ignorée** (la ligne disparaît sans erreur), item inconnu ⇒ `Missing item with name 'X'` |
+
+**`Target: ""` n'est pas une erreur** : l'ensemble des cibles est vide, donc
+aucune station ne correspond et la recette n'est fabricable **nulle part**.
+C'est l'idiome vanilla des matières premières et objets de déconstruction
+(`BaseItem`, `DeconOverride`) — **15 templates dans la vanilla, les mêmes 15
+dans Frontier-FR** (`XenoSubstrate`, `RawDiamond`, `MetalPieces`,
+`HullDestroyed`, `HullLargeDestroyedBlocks`, `HullSmallDestroyedBlocks`…).
+Ne pas « corriger » ces lignes en y mettant une station : la recette
+apparaîtrait alors dans le constructeur.
+
+`Target` **absent** ≠ `Target: ""` : absent ⇒ `LargeC` (fabricable chez le grand
+constructeur) ; vide ⇒ fabricable nulle part.
+
+### `DeconOverride` : sélecteur de feuille, pas une durée (corrigé 25/11)
+
+**Symptôme** : un objet ayant un template sort du déconstructeur **à
+l'identique** (rendement nul) — ou un objet qu'on voulait bloquer reste
+déconstruisible.
+**Cause** (`SymbolService.CleanActivator`, recoupé avec l'en-tête vanilla de
+`Templates.ecf`) : l'objet est décomposé en `Inputs` seulement s'il n'est
+pas « feuille ». Est **feuille** un objet dont le template porte
+`DeconOverride: Stop` **ou** `BaseItem: true`, **ou** dont tous les inputs
+ont un template `BaseItem` (ou n'ont pas de template) ; une feuille est
+rendue telle quelle. `DeconOverride: Continue` force la décomposition d'un
+niveau de plus. La durée de déconstruction vient de `CraftTime`.
+**Correctif** : recette déconstructible dont tous les inputs sont des
+BaseItem ⇒ poser `DeconOverride: Continue` (idiome vanilla :
+`PlasticSmallBlocks`, `WoodBlocks`) — c'est le cas de tous nos templates de
+déconstruction généralisée. Politique Frontier-FR (25/11 soir) : **aucun
+`Stop`** — les 125 vanilla (cellules d'énergie) ont été convertis en
+`Continue` ; exception assumée : les recettes **gratuites** vanilla
+(`RadarSuitT1`, `SurvivalTool`… inputs vides, `Target` constructeur) restent
+en feuille — les remplir créerait un exploit (craft gratuit → décon →
+lingots). Un template **sans aucun input** est signalisé : avec `Continue`
+il produit un temps NaN, en décon pure un rendement nul.
+
+### Templates fantômes : nom d'objet multi-mots tronqué (25/11 soir)
+
+**Symptôme** : « No item/block with name 'X' existing » au chargement des
+templates — **fatal** : le chargeur jette et avorte, TOUS les templates
+suivants sont perdus (silencieux, un seul log).
+**Cause** : les noms d'objets ECF peuvent contenir des espaces
+(`Alien_Roots Cover`, forme `{ +Block Name: ...` sans Id). Un parseur qui
+coupe au premier espace fabrique un template pour un nom qui n'existe pas.
+**Correctif** : capturer le nom jusqu'à la fin de ligne/virgule
+(`([^,#\n}]+)` + strip) dans tout outil qui écrit des templates ; le scan
+d'hygiène `scan_decon_feuilles` et `tools/_decon_tout.py` (audit « FANTOMES »)
+détectent les noms de template sans objet correspondant.
+
+### Objet « feuille » en file du déconstructeur : crash en boucle (25/11 soir)
+
+**Symptôme** : `System.Exception: Deconstructor: no output item` répétée à
+chaque tick du device sur le playfield (« Exception on playfield 'X' »),
+levée aussi à l'ouverture de la fenêtre (`LoadContext`), jusqu'au crash du
+client.
+**Cause** (`Plugin.DisableWindow` / `SaveAssembly`) : un objet dont le
+calcul de rendement ne produit AUCUNE sortie — `BaseItem: true`, template
+sans inputs, ou feuille — casse la file. Les objets **sans template**
+(terrain, test) sont eux ignorés silencieusement (`ChangeCommand` = 0).
+**Correctif** : ne jamais laisser en file un objet no-output ; config
+Frontier : `BaseItem` retiré des 13 objets non-matères (armes, armure,
+pots, hoverbikes déco, NPC) — restent volontairement no-output : 29
+matières premières, 4 optroniques (R2T), `AssaultRifleChristmas` /
+`ShotgunChristmas` (garde anti-exploit 24/11) et 3 recettes gratuites.
+Détection : `tools/_decon_simule.py` liste tous les no-output ; récupération
+d'une save bloquée : vider l'inventaire du déconstructeur (ou casser/reposer
+l'appareil en créatif).
+
+### Boucle de décomposition : crash natif sans message (25/11 soir, ×2)
+
+**Symptôme** : déconstruire UN bloc fait sortir le client sur le bureau,
+**sans aucun message d'erreur** (stack overflow de la récursion).
+**Cause** : une BOUCLE dans le graphe de décomposition —
+`CrushedStone -> RockDust -> CrushedStone` (le template `CrushedStone`
+ajouté par la passe familles du 25/11 matin rendait de la `RockDust`, qui
+se fabrique depuis `CrushedStone`) et `WoodLogs -> WoodPlanks ->
+WoodLogs` ; tant que `RockDust`/les maillons étaient `BaseItem` (feuilles),
+la récursion s'arrêtait — le retrait du flag le soir a refermé les boucles.
+Deux auto-références NPC (`SecurityGuardZirax`, `ZiraxCommander`) créées
+par le même retrait.
+**Correctif** : supprimer un template de chaque boucle (l'objet redevient
+« sans template » = ignoré silencieusement par le déconstructeur, jamais
+crash-capable) — `CrushedStone`, `WoodLogs`, `ZiraxCommander`,
+`SecurityGuardZirax` supprimés le 25/11 soir. **Contrôle permanent** :
+`scan_decon_cycles` (hygiène, severity **error**) + `tools/_decon_simule.py`
+; règle : après TOUTE modification de `BaseItem`/`DeconOverride`/inputs,
+relancer la détection de cycles.
+
+### « Did not find a position in space for POI using RadialInfo » : repli prévu (25/11)
+
+**Symptôme** : à la génération d'une nouvelle partie, dizaines d'erreurs
+`-ERR- Did not find a position in space for POI using RadialInfo, switching
+to random position! (1)` (39× le 25/11, 150× le 12/11 selon la seed).
+**Cause** : les POI/astéroïdes des playfields spatiaux positionnés en
+anneau (`RadialInfo: [...min, max...]` étroit, ex. 3,5-4,5) ne trouvent pas
+tous de place libre dans la bande → le moteur applique le repli PRÉVU :
+position aléatoire. **Non bloquant**, purement cosmétique (l'anneau prévu
+n'est pas respecté pour ces entrées) ; hérité de la vanilla/RE2, aucun lien
+avec les templates. **Appliqué le 25/11 soir** : les 181 bandes de largeur
+≤ 1 portées à largeur 2 (`tools/_radial_elargir.py`, 70 fichiers dev) — le
+moteur essaie 100 tirages dans la bande avant le repli. Autres bruits de
+démarrage bénins :
+`Faction.ecf: faction 'Eden_Defender' not found` (référence RE2 morte,
+retirée le 25/11) et `NullReferenceException Vuplex.WebView` (composant
+navigateur intégré d'Eleon pendant le chargement PDA).
+
+Contrôle : `tests/test_launch_check.py::test_template_without_crafttime_or_with_negative_input_is_error`
+(cas sain + cas fautif) ; le corpus actuel ne déclenche aucun des deux.
