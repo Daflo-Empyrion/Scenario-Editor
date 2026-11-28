@@ -29,7 +29,8 @@ titre et le corps du brouillon GitHub. Ecrire l'entree AVANT de taguer.
   d'activation exigeant une cible sans en porter est signalé
   (`BiomeChanged` sans `Names:` inclus), plus seulement
   NearPoi/DialogOption.
-- Outils ajoutés (local dev) : générateur de cinématique OpenHtmlWindow
+- **Nouveaux outils** (suite outils, commités dans `tools/`) :
+  générateur de cinématique pour la fenêtre OpenHtmlWindow du jeu
   (WebM/VP8 renommé .mp4), injecteur de chapitres PDA, création d'arme
   custom dans ItemsConfig — documentation des formats dans
   `docs/limites_moteur.md`.
