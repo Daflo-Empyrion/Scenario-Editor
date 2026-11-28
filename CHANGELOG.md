@@ -10,7 +10,7 @@ titre et le corps du brouillon GitHub. Ecrire l'entree AVANT de taguer.
 
 ## [2.8.0] — 2026-11-28
 
-*Validation PDA et pre-launch renforcées, outils scenario Frontier-FR*
+*Validation PDA et pre-launch renforcées*
 
 ### Validation PDA et pre-launch renforcées
 
@@ -29,19 +29,15 @@ titre et le corps du brouillon GitHub. Ecrire l'entree AVANT de taguer.
   d'activation exigeant une cible sans en porter est signalé
   (`BiomeChanged` sans `Names:` inclus), plus seulement
   NearPoi/DialogOption.
-- Outils scenario Frontier-FR ajoutés (local dev) : générateur de
-  cinématique OpenHtmlWindow (WebM/VP8 renommé .mp4), injecteur de
-  chapitres PDA, arme custom ItemsConfig — documentation des formats dans
+- Outils ajoutés (local dev) : générateur de cinématique OpenHtmlWindow
+  (WebM/VP8 renommé .mp4), injecteur de chapitres PDA, création d'arme
+  custom dans ItemsConfig — documentation des formats dans
   `docs/limites_moteur.md`.
-- Version scenario Frontier-FR : accueil jouable, cinématique, station
-  Vigie-1, 5 contrats répétables (détail : `docs/
-  scenario_frontierfr_particularites.md`, local).
 
 ### .gitignore
 
-- Documentation et assets du scénario Frontier-FR exclus du dépôt
-  (contenu ludique : local au dev, jamais versionné ni redistribué par
-  l'éditeur).
+- Documentation de scénario et assets locaux exclus du dépôt (le contenu
+  ludique d'un scénario n'est pas versionné par l'éditeur).
 
 ## [2.7.0] — 2026-11-18
 
