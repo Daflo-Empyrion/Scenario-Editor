@@ -15318,5 +15318,9 @@
  "console.regen.done": {
   "fr": "Consoles régénérées depuis les configs courantes : {lic} licence(s) ajoutée(s), {stock} ligne(s) de stock, {nodes} nœuds de dialogue ({skipped} lignes ignorées) ; APPS : {apps_items} items routés, {apps_block} bloc d'atelier. Déployez vers la prod pour appliquer.",
   "en": "Consoles regenerated from current configs: {lic} licence(s) added, {stock} stock line(s), {nodes} dialogue nodes ({skipped} lines skipped); APPS: {apps_items} routed items, {apps_block} workshop block. Deploy to prod to apply."
+ },
+ "pda.val.a14_crafted_machines": {
+  "fr": "ItemsCrafted : Names attend des MACHINES de craft (Constructor..., FoodProcessor...) et Types l'item fabriqué. Un nom d'item dans Names ne crée jamais l'événement (« Cannot create 'ItemsCrafted' event ») et le craft de l'objet crash l'évaluation (NRE IsRequiredType). Mettre l'item fabriqué dans Types.",
+  "en": "ItemsCrafted: Names expects CRAFTING MACHINES (Constructor..., FoodProcessor...) and Types the crafted item. An item name in Names never creates the event (\"Cannot create 'ItemsCrafted' event\") and crafting it crashes evaluation (IsRequiredType NRE). Put the crafted item in Types."
  }
 }

@@ -48,3 +48,15 @@ inventaire_cles_items.md
 
 # Plans et etat locaux de l'agent (jamais a versionner)
 .zcode/
+
+# Documentation du scenario Frontier-FR (locale au dev, jamais committee) :
+# le contenu ludique n'appartient pas au depot de l'editeur.
+docs/frontierfr_ressources_rarete.md
+docs/scenario_frontierfr_particularites.md
+docs/pda_inventaire.md
+docs/plan_retention_frontier.md
+
+# Outils scénario Frontier-FR one-shot + assets vidéo (locaux au dev)
+tools/_phenix_assets/
+unsloth_compiled_cache/
+tools/finetune_qa/

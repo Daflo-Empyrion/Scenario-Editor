@@ -269,6 +269,20 @@ def validate_action(model, chapter, task, action) -> List[PdaIssue]:
         issues.append(PdaIssue(
             "error", "PDA-A13", path,
             t("pda.val.a13_items_types"), action))
+
+    # -- A14 : ItemsCrafted filtre par MACHINES (Names = ConstructorT1V2,
+    # FoodProcessorV2...) et/ou par item fabrique (Types). Un nom d'ITEM dans
+    # Names ne correspond a aucun bloc : le moteur ne cree pas l'evenement
+    # (« Cannot create 'ItemsCrafted' event ») et le craft d'un objet
+    # correspondant crashe l'evaluation (NRE Pda.ActionState.IsRequiredType,
+    # vecu 27/11 avec Names: SurvivalTool). Tout le corpus valide met des
+    # machines dans Names ; l'item fabrique va dans Types.
+    if check == "ItemsCrafted" and names and not types:
+        machines = ("constructor", "processor", "furnace", "deconstructor")
+        if not any(any(m in n.lower() for m in machines) for n in names):
+            issues.append(PdaIssue(
+                "warning", "PDA-A14", path,
+                t("pda.val.a14_crafted_machines"), action))
     return issues
 
 

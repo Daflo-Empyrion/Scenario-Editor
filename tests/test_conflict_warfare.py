@@ -79,15 +79,17 @@ def test_conflict_apply_full(tmp_path):
     # un pool par faction, natif ou pas
     assert "ConflictWarlordBases" in pg and "ConflictARCBases" in pg
     assert "ConflictKrielBases" in pg and "ConflictZiraxBases" in pg
-    assert "IsImportant" not in pg
+    assert "IsImportant: true" in pg      # 100x plus d'essais de placement
     # groupe natif quand le playfield le déclare, pool sinon
     assert "- GroupName: R2XenuMain" in pf          # Zirax : natif déclaré
     assert "- GroupName: R2PirateMain" in pf        # Pirates : natif déclaré
     assert "- GroupName: ConflictWarlordBases" in pf   # roster : Talon, pas de natif ici
     assert "- GroupName: ConflictUCHBases" in pf  # roster
     assert pf.index("- GroupName: R2XenuMain") < pf.index("    FixedPlayerStart:")
-    assert "SpawnPOIAvoidDistance: 2000" in pf  # hostiles loin du START
-    assert "SpawnPOIAvoidDistance: 1200" in pf  # alliés plus proches
+    assert "SpawnPOIAvoidDistance: 1500" in pf  # hostiles loin du START
+    assert "SpawnPOIAvoidDistance: 900" in pf  # alliés plus proches
+    assert "IsImportant: True" in pf          # planete saturee (Akua)
+    assert "FactionTerritory" not in pf       # casse les POI natifs (Talon)
     # vaisseaux IA, ancrés sur le groupe retenu pour leur faction
     assert "- Name: ROPV_WarlordPhoenix" in pf
     assert "- Name: ROPV_WarlordPhoenix" in pf
@@ -1173,3 +1175,121 @@ def test_starter_prefab_copy_is_idempotent_and_turret_free():
     assert copie.is_file() and copie.stat().st_size > 1000
     assert ensure_starter_mine_prefab(tmp, apply=True) == 0    # idempotent
     assert len(src.read_bytes()) == avant                      # source intacte
+
+
+def test_pois_header_with_blank_lines_before_random(tmp_path):
+    """Frontier-FR : 4 playfields ecrivent des lignes vides (voire un
+    commentaire) entre `POIs:` et `Random:`. La zone doit etre trouvee,
+    sinon la passe n'insere aucune base en silence (vecu 23/11 : Onyx,
+    ContAr1a95, Story_Instance_TashVision, TemperatePlateauStory)."""
+    content = MINIMAL.replace(
+        "POIs:\n    Random:\n",
+        "POIs:\n\n\n    # Mining Ops\n    Random:\n")
+    sc = _make_scenario(tmp_path, content)
+    rep = pass_faction_conflict(sc, apply=True)
+    assert rep["edits"] > 0
+    text = (sc / "Playfields" / "Starter_Dread" /
+            "playfield_static.yaml").read_text("utf-8")
+    assert "GroupName: R2DroneBase" in text
+    assert text.count("GroupName:") > content.count("GroupName:")
+    assert pass_faction_conflict(sc, apply=False)["edits"] == 0   # idempotent
+
+
+def test_duplicate_pois_blocks_targets_the_last_one(tmp_path):
+    """Hothouse/MoonForest (vanille) portent un `POIs:` vide puis le vrai :
+    le parseur retient le dernier, donc nos entrees doivent aller dans le
+    second (sinon 0 base en jeu, vecu 23/11)."""
+    content = MINIMAL.replace(
+        "POIs:\n    Random:\n",
+        "POIs:\n    Random:\n"
+        "# --- stub vide (vanille) ---\n"
+        "POIs:\n    Random:\n")
+    sc = _make_scenario(tmp_path, content)
+    assert pass_faction_conflict(sc, apply=True)["edits"] > 0
+    text = (sc / "Playfields" / "Starter_Dread" /
+            "playfield_static.yaml").read_text("utf-8")
+    second = text.rindex("POIs:")
+    assert text.index("GroupName: R2DroneBase") > second
+
+
+def test_legacy_playfield_yaml_is_covered(tmp_path):
+    """3 playfields Frontier-FR n'ont que `playfield.yaml` (Planet/Moon) :
+    la decouverte et la passe doivent les prendre (vecu 23/11)."""
+    from core.conflict_warfare import conflict_playfields
+    sc = tmp_path / "S"
+    pf = sc / "Playfields" / "LegacyWorld"
+    pf.mkdir(parents=True)
+    (sc / "Prefabs").mkdir()
+    (pf / "playfield.yaml").write_text(MINIMAL, encoding="utf-8")
+    (sc / "Prefabs" / "_PoiGroupsConfig.yaml").write_text(
+        POIGROUPS_MINIMAL, encoding="utf-8")
+    for prefab in _POOL_PREFABS.values():
+        (sc / "Prefabs" / (prefab + ".epb")).write_bytes(b"")
+    assert "LegacyWorld" in conflict_playfields(sc)
+    assert pass_faction_conflict(sc, apply=True)["edits"] > 0
+    text = (pf / "playfield.yaml").read_text("utf-8")
+    assert "GroupName: R2DroneBase" in text
+
+
+def test_space_out_of_roster_marked_blocks_are_removed():
+    """Reduire le roster doit retirer NOS blocs (# conflict:auto) des
+    factions sorties, sans toucher aux blocs natifs (vecu 23/11 : les unites
+    restaient en place et les saccades avec)."""
+    from core.conflict_warfare import _ensure_space_units
+    extra = (
+        "          - Name: [DroneSpaceTraderPlasmaRocket]\n"
+        "            Faction: Trader\n"
+        "            Count: [4, 8]\n"
+        "            # conflict:auto\n"
+        "          - Name: [DroneSpaceKrielRailgun]\n"
+        "            Faction: Kriel\n"
+        "            Count: [7, 14]\n")
+    t, n = _ensure_space_units(SPACE_MIN.replace(
+        "        SpaceVessels:\n", extra + "        SpaceVessels:\n"),
+        (("Kriel", (), True),))
+    assert "Faction: Trader" not in t          # notre bloc marque : retire
+    assert "Faction: Kriel" in t               # bloc natif : conserve
+    assert "Faction: Kriel\n            Count: [7, 14]" in t
+
+
+def test_patrol_drift_is_density_agnostic():
+    """Le controle prelaunch ne doit pas confondre un profil allege (counts,
+    rayons, roster reduit) avec une derive : seule la faction listee dans
+    `AIManPatrolFactions` compte, et seulement sur NOS blocs."""
+    from core.conflict_warfare import space_patrol_drift
+    roster = (("Zirax", (), True), ("Kriel", (), True))
+    ok = (
+        "DroneBaseSetup:\n"
+        "      - FreeDrones:\n"
+        "          - Name: [D1]\n"
+        "            Faction: Zirax\n"
+        "            Count: [1, 1]\n"
+        "            Properties:\n"
+        "              - Key: AIManPatrolFactions\n"
+        '                Value: "Zirax"\n'
+        "            # conflict:auto\n"
+        "          - Name: [D2]\n"
+        "            Faction: Epsilon\n"
+        "            Properties:\n"
+        "              - Key: AIManPatrolFactions\n"
+        '                Value: "Zirax, Xenu"\n'
+        "        SpaceVessels:\n"
+    )
+    assert space_patrol_drift(ok, roster) == 0      # natif Epsilon ignore
+    assert space_patrol_drift(ok.replace('"Zirax"', '"Zirax, Xenu"'),
+                              roster) == 1
+    assert space_patrol_drift(ok.replace("Faction: Zirax", "Faction: Farr"),
+                              roster) == 1
+
+
+def test_mine_entry_never_claims_territory():
+    """7 a 13 mines par planete : en Territory: true (defaut) elles
+    revendiquaient des territoires et bloquaient des POI natifs (vecu 23/11,
+    Talon d'Akua)."""
+    from core.conflict_warfare import _mine_entry, _poi_style
+    blk = _mine_entry("ConflictX", "X", True, ("IronResource:1-3",),
+                      _poi_style(MINIMAL), 1500,
+                      {"prob": 0.6, "drones": (3, 5), "reserve": 6,
+                       "regen": 90})
+    assert "Territory: False" in blk
+    assert "FactionTerritory" not in blk

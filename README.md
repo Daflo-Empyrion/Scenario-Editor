@@ -26,6 +26,12 @@ systeme de securite qui preserve tes scenarios d'origine.
 Documentation complete : `wiki_app_fr.md` (ou `wiki_app_en.md`), consultables
 aussi depuis le menu Aide de l'application.
 
+> **Nouveautes 2.8.0 — validation PDA et pre-launch renforcees** :
+> `ItemsCrafted` valide ses champs (machines dans Names, item dans Types),
+> les activations de chapitre sans cible sont signalees, et une cle PDA
+> ecrite au mauvais niveau est detectee AVANT le lancement (les 3 sens du
+> piege « PDA vide » couverts).
+
 ### Fonctionnalites
 
 #### Edition ECF (blocs et objets)
@@ -351,6 +357,12 @@ its own), and a safety system that preserves your original scenarios.
 
 Full documentation: `wiki_app_en.md` (or `wiki_app_fr.md`), also available
 from the application's Help menu.
+
+> **What's new in 2.8.0 — stronger PDA validation and pre-launch checks**:
+> `ItemsCrafted` validates its fields (crafting machines in Names, crafted
+> item in Types), chapter activations without targets are flagged, and a
+> PDA key written at the wrong level is caught BEFORE launch (all 3
+> flavours of the "empty PDA" trap covered).
 
 ### Features
 

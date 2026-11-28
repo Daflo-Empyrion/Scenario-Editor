@@ -8,6 +8,41 @@ Depuis la **2.6.0**, l'entree du CHANGELOG est la source des notes de
 release : le pipeline l'extrait (`tools/changelog_excerpt.py`) pour remplir le
 titre et le corps du brouillon GitHub. Ecrire l'entree AVANT de taguer.
 
+## [2.8.0] — 2026-11-28
+
+*Validation PDA et pre-launch renforcées, outils scenario Frontier-FR*
+
+### Validation PDA et pre-launch renforcées
+
+- **A14 (validation PDA)** : `ItemsCrafted` attend des **machines de
+  craft** dans `Names:` (Constructor..., FoodProcessor...) et l'item
+  fabriqué dans `Types:` — un nom d'item dans Names fait refuser
+  l'événement par le moteur et crash l'évaluation au craft
+  (`IsRequiredType`). Warning au panneau et à la passe globale.
+- **`scan_pda_task_level_keys` (pre-launch, error)** : une clé inconnue
+  écrite au **niveau tâche** fait rejeter tout le PDA par YamlDotNet
+  (« Property ... not found on type 'Eleon.Pda.TaskData' », PDA vide).
+  Les 3 sens du piège « clé au mauvais niveau » sont désormais couverts
+  (chapitre inconnue / tâche écrite trop haut / trop bas), via le schéma
+  `core/pda/schema.py` — jamais de liste recopiée.
+- **`scan_pda_activations` généralisé** : lit le schéma — tout check
+  d'activation exigeant une cible sans en porter est signalé
+  (`BiomeChanged` sans `Names:` inclus), plus seulement
+  NearPoi/DialogOption.
+- Outils scenario Frontier-FR ajoutés (local dev) : générateur de
+  cinématique OpenHtmlWindow (WebM/VP8 renommé .mp4), injecteur de
+  chapitres PDA, arme custom ItemsConfig — documentation des formats dans
+  `docs/limites_moteur.md`.
+- Version scenario Frontier-FR : accueil jouable, cinématique, station
+  Vigie-1, 5 contrats répétables (détail : `docs/
+  scenario_frontierfr_particularites.md`, local).
+
+### .gitignore
+
+- Documentation et assets du scénario Frontier-FR exclus du dépôt
+  (contenu ludique : local au dev, jamais versionné ni redistribué par
+  l'éditeur).
+
 ## [2.7.0] — 2026-11-18
 
 *Consoles en jeu (commerce et atelier), bilan avant lancement étendu, modèles résolus par nom*

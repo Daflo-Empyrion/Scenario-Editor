@@ -972,6 +972,10 @@ def _build_hygiene_scenario(tmp_path: Path) -> Path:
         "{ Block Name: Alias, Ref: TurretBase }\n"
         "{ Block Name: Hull, Ref: TurretBase\n"
         "  HitPoints: 500\n"
+        "{ Block Name: Dupe\n"
+        "  Mass: 10, type: float\n"
+        "  Mass: 20, type: float\n"
+        "  Mass: 30, type: float\n"
         "}\n", encoding="utf-8")
     pf = root / "Playfields" / "PfHyg"
     pf.mkdir(parents=True)
@@ -992,6 +996,7 @@ def test_hygiene_rules_are_flagged_with_fix(tmp_path):
     issues = _check_hygiene(_build_hygiene_scenario(tmp_path))
     fixes = {(i.severity, i.fix) for i in issues}
     assert ("error", "core/config_hygiene.py : fix_ecf_monoline") in fixes
+    assert ("error", "core/config_hygiene.py : fix_ecf_duplicate_keys") in fixes
     assert ("warning", "core/config_hygiene.py : fix_hitpoints_type") in fixes
     assert ("error", "core/ai_realism.py : pass_space_missions") in fixes
     assert all(i.check == "hygiene" for i in issues)
@@ -1000,14 +1005,18 @@ def test_hygiene_rules_are_flagged_with_fix(tmp_path):
 def test_hygiene_fixers_clear_the_alerts(tmp_path):
     """Les deux reparations mecaniques sont idempotentes et effacent
     l'alerte correspondante."""
-    from core.config_hygiene import (fix_ecf_monoline, fix_hitpoints_type,
+    from core.config_hygiene import (fix_ecf_duplicate_keys, fix_ecf_monoline,
+                                     fix_hitpoints_type, scan_ecf_duplicate_keys,
                                      scan_ecf_monoline, scan_hitpoints_type)
     root = _build_hygiene_scenario(tmp_path)
     assert scan_ecf_monoline(root) and scan_hitpoints_type(root)
     rep1 = fix_ecf_monoline(root, apply=True)
     rep2 = fix_hitpoints_type(root, apply=True)
+    rep3 = fix_ecf_duplicate_keys(root, apply=True)
+    assert rep3["edits"] == 2  # les 2 occurrences au-dela de la premiere
     assert rep1["edits"] == 1 and rep2["edits"] == 1
     assert not scan_ecf_monoline(root) and not scan_hitpoints_type(root)
+    assert not scan_ecf_duplicate_keys(root)
     assert fix_ecf_monoline(root, apply=True)["edits"] == 0
     assert fix_hitpoints_type(root, apply=True)["edits"] == 0
     txt = (root / "Content" / "Configuration" / "BlocksConfig.ecf").read_text("utf-8")
@@ -1045,6 +1054,35 @@ def test_unlock_level_above_player_cap_is_flagged(tmp_path):
     issues = [i for i in _check_hygiene(root) if "UnlockLevel" in i.message]
     assert len(issues) == 1 and issues[0].severity == "warning"
     assert "L27" in issues[0].message and "ItemsConfig.ecf:2" in issues[0].message
+
+
+def test_custom_model_inheriting_damage_meshes_is_flagged(tmp_path):
+    """Un bloc a modele custom qui herite de Mesh-Damage-N (chemins
+    Mesh/D0..D3 du Ref vanilla, absents du prefab custom) logue « Damage
+    model not found » et ne peut plus etre retire au multi-outil."""
+    from core.launch_check import _check_hygiene
+    from core.config_hygiene import fix_custom_model_damage
+    root = _build_scenario(tmp_path)
+    conf = root / "Content" / "Configuration"
+    conf.mkdir(parents=True)
+    (conf / "BlocksConfig.ecf").write_text(
+        "{ +Block Id: 1, Name: GenBase\n"
+        "  Mesh-Damage-1: Mesh/D0\n"
+        "}\n"
+        "{ Block Name: GenCustom, Ref: GenBase\n"
+        "  Model: @modelsFrontier/GenPrefab\n"
+        "}\n"
+        "{ Block Name: GenOk, Ref: GenBase\n"
+        "  Model: @modelsFrontier/GenPrefab2\n"
+        "  Mesh-Damage-1: Mesh\n"
+        "}\n", encoding="utf-8")
+    issues = [i for i in _check_hygiene(root) if "Mesh-Damage" in i.message]
+    assert len(issues) == 1 and issues[0].severity == "warning"
+    assert "GenCustom" in issues[0].message
+    assert "GenOk" not in issues[0].message
+    assert issues[0].fix == "core/config_hygiene.py : fix_custom_model_damage"
+    assert fix_custom_model_damage(root, apply=True)["edits"] == 4
+    assert [i for i in _check_hygiene(root) if "Mesh-Damage" in i.message] == []
 
 
 def test_playfield_without_any_resource_is_error(tmp_path):
@@ -1585,6 +1623,74 @@ def test_pda_task_key_at_chapter_level_is_an_error(tmp_path):
     assert len(issues) == 1 and issues[0].severity == "error"
 
 
+def test_pda_chapter_key_at_task_level_is_an_error(tmp_path):
+    """Vecu 26/11 au 1er lancement du chapitre d'accueil Frontier : une
+    `Description` ecrite sous `TaskTitle` (TaskData n'a pas cette propriete)
+    fait jeter TOUT le PDA — « Property 'Description' not found on type
+    'Eleon.Pda.TaskData' ». Sens inverse de `scan_pda_task_keys` ; les
+    `Names:` des activations et les `Faction:` des recompenses sont aussi a
+    l'indentation 8 et ne doivent PAS etre signales."""
+    from core.config_hygiene import scan_pda_task_level_keys
+    root = _build_scenario(tmp_path)
+    pda = root / "Extras" / "PDA"
+    pda.mkdir(parents=True)
+    (pda / "PDA.yaml").write_text(
+        "Chapters:\n"
+        "  - ChapterTitle: Chap1\n"
+        "    ChapterActivation:\n"
+        "      - Check: NearPoi\n"
+        "        Names:\n"
+        "          - SomePoi\n"
+        "    Rewards:\n"
+        "      - Type: Reputation\n"
+        "        Faction:\n"
+        "          - Zirax\n"
+        "    Tasks:\n"
+        "      - TaskTitle: T1\n"
+        "        Description: pda_desc\n"
+        "        Actions:\n"
+        "          - ActionTitle: A1\n"
+        "            Check: WaitAction\n", encoding="utf-8")
+    assert [(c[1], c[2]) for c in scan_pda_task_level_keys(root)] == [
+        (13, "Description")]
+    from core.launch_check import _check_hygiene
+    issues = [i for i in _check_hygiene(root) if "TaskData" in i.message]
+    assert len(issues) == 1 and issues[0].severity == "error"
+
+
+def test_pda_activation_biome_without_names_is_flagged(tmp_path):
+    """Vecu 27/11 : `BiomeChanged` sans `Names` dans un `ChapterActivation`
+    crache a chaque evaluation du PDA « Needs 'Names' with at least one
+    biome name » (`CAA_BiomeChanged_T:-_N:-`). L'ancien scan ne regardait que
+    NearPoi/DialogOption ; il lit maintenant le schema, donc tout check qui
+    exige une cible est couvert."""
+    from core.config_hygiene import scan_pda_activations
+    root = _build_scenario(tmp_path)
+    pda = root / "Extras" / "PDA"
+    pda.mkdir(parents=True)
+    yaml = "\n".join([
+        "Chapters:",
+        "  - ChapterTitle: ChapBad",
+        "    ChapterActivation:",
+        "      - Check: BiomeChanged",
+        "        NoSkip: 'true'",
+        "  - ChapterTitle: ChapOK",
+        "    ChapterActivation:",
+        "      - Check: BiomeChanged",
+        "        Names:",
+        "          - Shore",
+        "      - Check: PlayerLevelUp",
+        "        Value: 2",
+        "",
+    ])
+    (pda / "PDA.yaml").write_text(yaml, encoding="utf-8")
+    trouves = scan_pda_activations(root)
+    assert [(c[2], c[3]) for c in trouves] == [("ChapBad", "BiomeChanged")]
+    from core.launch_check import _check_hygiene
+    issues = [i for i in _check_hygiene(root) if "jamais declenchables" in i.message]
+    assert len(issues) == 1
+
+
 def test_pda_activation_without_target_is_a_warning(tmp_path):
     """Vecu 14/11 : 13 activations de chapitre (`ChapterActivation`) avec
     `Check: NearPoi/DialogOption` mais sans `Names:` ni `Types:` (pack
@@ -1835,6 +1941,28 @@ def test_bloc_frontier_sans_libelle_detecte(tmp_path):
             if "Localization.csv" in i.message] == []
 
 
+def test_driller_radius_cap_detecte(tmp_path):
+    """Vecu 23/11 : DrillAttachmentCVT2Weapon avec Radius: 8 -> log client
+    5232 "Driller id=1481: Radius must be less or equal 5" : le moteur
+    refuse la valeur et le forage reste silencieusement au cap (5)."""
+    from core.launch_check import _check_hygiene
+    conf = tmp_path / "Content" / "Configuration"
+    conf.mkdir(parents=True)
+    (conf / "ItemsConfig.ecf").write_text(
+        '{ +Item Id: 1481, Name: DrillCVT2Weapon\n'
+        '  { Child 0\n    Class: Driller\n    Radius: 8\n  }\n}\n'
+        '{ +Item Id: 138, Name: DrillCVWeapon\n'
+        '  { Child 0\n    Class: Driller\n    Radius: 5\n  }\n}\n'
+        '{ +Item Id: 140, Name: PulseLaser\n'
+        '  { Child 0\n    Class: Ranged\n    Radius: 8\n  }\n}\n', encoding="utf-8")
+    issues = [i for i in _check_hygiene(tmp_path)
+              if "Radius" in i.message and "Driller" in i.message]
+    assert len(issues) == 1 and issues[0].severity == "warning"
+    assert "DrillCVT2Weapon" in issues[0].message
+    assert "DrillCVWeapon" not in issues[0].message
+    assert "PulseLaser" not in issues[0].message
+
+
 def test_deco_biome_visible_detecte(tmp_path):
     """Vecu 18/11 : HollywoodJuniperDesktop (Shape: Deco, deco de biome
     d'Akua) passe en ShowUser: Yes -> crash du chargement du playfield
@@ -1856,3 +1984,356 @@ def test_deco_biome_visible_detecte(tmp_path):
     assert "HollywoodJuniperDesktop" in issues[0].message
     assert "HollywoodJuniperDesktopBare" not in issues[0].message
     assert "RailingL" not in issues[0].message
+
+
+def test_texture_table_dark_faction_est_signale(tmp_path):
+    """TextureTable: 5 = palette de Rise of the Dark Faction : elle REMPLACE
+    la palette vanilla du pinceau (vecu 22/11, HullFullLarge). Warning."""
+    from core.config_hygiene import scan_dark_faction_palette
+    from core.launch_check import _check_hygiene
+
+    root = _build_hygiene_scenario(tmp_path)
+    conf = root / "Content" / "Configuration" / "BlocksConfig.ecf"
+    conf.write_text(conf.read_text("utf-8") +
+                    "{ Block Name: HullDF\n"
+                    "  IsTextureable: true\n"
+                    "  TextureTable: 5\n"
+                    "}\n", encoding="utf-8")
+
+    assert [nom for nom, _line in scan_dark_faction_palette(root)] == ["HullDF"]
+    issues = _check_hygiene(root)
+    assert any(i.severity == "warning" and "Dark Faction" in i.message
+               for i in issues)
+
+
+def test_poi_entry_swallowed_by_a_comment_is_a_warning(tmp_path):
+    """Vecu 23/11 (HomeworldArkenian_Inst_Moon) : sauts de ligne perdus ->
+    l'entree entiere passe apres le `#` du marqueur, les 2 donjons
+    n'existent plus et le moteur ne signale rien. Un commentaire normal
+    (`# - GroupName: X`) reste accepte."""
+    from core.config_hygiene import scan_poi_comment_swallow
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    pf = root / "Playfields" / "PfHyg"
+    pf.mkdir(parents=True, exist_ok=True)
+    yaml_pf = pf / "playfield.yaml"
+    yaml_pf.write_text(
+        "POIs:\n"
+        "    Random:\n"
+        "        # Donjons aliens Frontier-FR (15/11)\n"
+        "        - GroupName: BA_ZiraxEmpressPalace\n"
+        "          Faction: Alien\n"
+        "          CountMinMax: [ 1, 1 ]\n"
+        "        # exemple desactive\n"
+        "        # - GroupName: Exemple\n"
+        "        # Donjons aliens Frontier-FR (15/11)  - GroupName: Perdu"
+        "          Faction: Alien          CountMinMax: [ 1, 1 ]\n",
+        encoding="utf-8")
+    assert [t[1] for t in scan_poi_comment_swallow(root)] == [9]
+    issues = [i for i in _check_hygiene(root) if "avalee" in i.message]
+    assert len(issues) == 1 and issues[0].severity == "warning"
+
+    yaml_pf.write_text(
+        "POIs:\n"
+        "    Random:\n"
+        "        # Donjons aliens Frontier-FR (15/11)\n"
+        "        - GroupName: BA_ZiraxEmpressPalace\n"
+        "          Faction: Alien\n"
+        "          CountMinMax: [ 1, 1 ]\n"
+        "        # exemple desactive\n"
+        "        # - GroupName: Exemple\n",
+        encoding="utf-8")
+    assert scan_poi_comment_swallow(root) == []
+    assert [i for i in _check_hygiene(root) if "avalee" in i.message] == []
+
+
+def test_pda_dialogue_missing_is_an_error(tmp_path):
+    """Un `CompletedMessage: dlg;X|` (ou un `Check: DialogOption` -> `Names:`)
+    de nos chapitres `pda_FL*` sans bloc dans Dialogues.ecf : la mission se
+    valide dans le vide, sans choix ni epilogue, et le log n'en dit rien.
+    Vecu 23/11 (arc « La Ligne de Front »)."""
+    root = _build_scenario(tmp_path)
+    pda = root / "Extras" / "PDA"
+    pda.mkdir(parents=True)
+    conf = root / "Content" / "Configuration"
+    conf.mkdir(parents=True)
+    (conf / "Dialogues.ecf").write_text(
+        "{ +Dialogue Name: FL1_Call\n"
+        "  Output: dialogue_FL1Call\n"
+        "}\n", encoding="utf-8")
+    chapitre = (
+        "Chapters:\n"
+        "  - ChapterTitle: pda_FL1Title\n"
+        "    Category: SoloMission\n"
+        "    StartMessage: dlg;FL1_Call|\n"
+        "    Tasks:\n"
+        "      - TaskTitle: pda_FL1T1\n"
+        "        Actions:\n"
+        "          - ActionTitle: pda_FL1A1\n"
+        "            Check: DialogOption\n"
+        "            Names:\n"
+        "              - FL1_Call\n"
+        "    CompletedMessage: dlg;FL1_Filed|\n"
+        "Creator: \"Test\"\n")
+    (pda / "PDA.yaml").write_text(chapitre, encoding="utf-8")
+    issues = [i for i in _errors(run_launch_checks(root, ""))
+              if "dialogues" in i.message or "introuvable" in i.message]
+    assert len(issues) == 1, issues
+    assert "FL1_Filed" in issues[0].message and "FL1_Call" not in issues[0].message
+
+    (conf / "Dialogues.ecf").write_text(
+        "{ +Dialogue Name: FL1_Call\n"
+        "  Output: dialogue_FL1Call\n"
+        "}\n"
+        "{ +Dialogue Name: FL1_Filed\n"
+        "  Output: dialogue_FL1Filed\n"
+        "}\n", encoding="utf-8")
+    assert [i for i in _errors(run_launch_checks(root, ""))
+            if "introuvable" in i.message] == []
+
+
+def test_unknown_chapter_key_is_an_error(tmp_path):
+    """Une cle inconnue au niveau chapitre fait jeter tout le PDA par
+    YamlDotNet : "No or incomplete PDA data", PDA vide. Vecu 23/11 avec
+    OnActivatePlayfieldOps (couvert par le controle des cles de tache) ; ici
+    une faute de frappe quelconque, que le schema doit refuser aussi."""
+    root = _build_scenario(tmp_path)
+    pda = root / 'Extras' / 'PDA'
+    pda.mkdir(parents=True)
+    (pda / 'PDA.yaml').write_text(
+        'Chapters:' + chr(10) +
+        '  - ChapterTitle: pda_FL1Title' + chr(10) +
+        '    Category: SoloMission' + chr(10) +
+        '    PlayfieldsTypes:' + chr(10) +
+        '      - Space' + chr(10) +
+        'Creator: "Test"' + chr(10), encoding='utf-8')
+    issues = [i for i in _errors(run_launch_checks(root, ''))
+              if 'inconnue' in i.message and 'chapitre' in i.message]
+    assert len(issues) == 1, issues
+    assert 'PlayfieldsTypes' in issues[0].message
+
+
+def test_proximity_activation_with_chapter_dialogue_is_an_error(tmp_path):
+    """Un chapitre active par `NearPoi` qui ouvre un `StartMessage: dlg;`
+    rejoue le dialogue a chaque evaluation du check : en jeu il se rouvre en
+    boucle des qu'on le ferme et qu'on bouge (vecu 23/11)."""
+    root = _build_scenario(tmp_path)
+    pda = root / "Extras" / "PDA"
+    pda.mkdir(parents=True)
+    (pda / "PDA.yaml").write_text(
+        "Chapters:\n"
+        "  - ChapterTitle: pda_FL1Title\n"
+        "    Category: SoloMission\n"
+        "    StartMessage: dlg;FL1_Call|\n"
+        "    ChapterActivation:\n"
+        "      - Check: NearPoi\n"
+        "        Names:\n"
+        "          - ConflictStarterMine\n"
+        "    Tasks:\n"
+        "      - TaskTitle: pda_FL1T1\n"
+        "        Actions:\n"
+        "          - ActionTitle: pda_FL1A1\n"
+        "            Check: WaitAction\n"
+        "            Amount: 1\n"
+        "Creator: \"Test\"\n", encoding="utf-8")
+    issues = [i for i in _errors(run_launch_checks(root, ""))
+              if "proximite" in i.message]
+    assert len(issues) == 1, issues
+    assert "pda_FL1Title" in issues[0].message
+
+    (pda / "PDA.yaml").write_text(
+        "Chapters:\n"
+        "  - ChapterTitle: pda_FL1Title\n"
+        "    Category: SoloMission\n"
+        "    Tasks:\n"
+        "      - TaskTitle: pda_FL1T1\n"
+        "        Actions:\n"
+        "          - ActionTitle: pda_FL1A1\n"
+        "            Check: NearPoi\n"
+        "            Names:\n"
+        "              - ConflictStarterMine\n"
+        "Creator: \"Test\"\n", encoding="utf-8")
+    assert [i for i in _errors(run_launch_checks(root, ""))
+            if "proximite" in i.message] == []
+
+
+def test_template_without_crafttime_or_with_negative_input_is_error(tmp_path):
+    """Chargeur de Templates (OutlineFactory.JoinComponent) : un template sans
+    `CraftTime` fait jeter le chargeur (« Template must have a CraftTime
+    property. ») et une quantite d'ingredient negative aussi (« Template's
+    input item 'X' count cannot be negative ») : la boucle avorte et TOUS les
+    templates suivants sont perdus. Messages releves dans le decompile du
+    moteur (24/11) ; le corpus du scenario actuel n'en contient aucun
+    (384 templates, 0 sans CraftTime, 0 quantite negative)."""
+    from core.engine_loaders import run_engine_loader_checks
+    root = tmp_path / "scenario"
+    conf = root / "Content" / "Configuration"
+    conf.mkdir(parents=True)
+    (conf / "ItemsConfig.ecf").write_text(
+        "{ +Item Id: 1, Name: IronIngot\n}\n"
+        "{ +Item Id: 2, Name: CopperIngot\n}\n", encoding="utf-8")
+    (conf / "BlocksConfig.ecf").write_text(
+        "{ +Block Id: 3, Name: SteelPlate\n}\n", encoding="utf-8")
+    (conf / "Templates.ecf").write_text(
+        "{ +Template Name: SteelPlate\n"            # sans CraftTime
+        "  { Child Inputs\n    IronIngot: 1\n  }\n}\n"
+        "{ +Template Name: CopperIngot\n"           # quantite negative
+        "  CraftTime: 5\n  { Child Inputs\n    SteelPlate: -2\n  }\n}\n"
+        "{ +Template Name: IronIngot\n"             # sain
+        "  CraftTime: 5\n  { Child Inputs\n    CopperIngot: 4\n  }\n}\n",
+        encoding="utf-8")
+    issues = [i for i in run_engine_loader_checks(root, "")
+              if "(chargeur templates)" in i.message]
+    assert len(issues) == 2, [i.message for i in issues]
+    assert {i.severity for i in issues} == {"error"}
+    craft = next(i for i in issues if "CraftTime" in i.message)
+    neg = next(i for i in issues if "negative" in i.message)
+    assert "SteelPlate" in craft.message and "IronIngot" not in craft.message
+    assert "CopperIngot" in neg.message and "'SteelPlate'" in neg.message
+
+    # variante saine : les trois templates valides -> plus aucun signalement
+    (conf / "Templates.ecf").write_text(
+        "{ +Template Name: SteelPlate\n"
+        "  CraftTime: 5\n  { Child Inputs\n    IronIngot: 1\n  }\n}\n"
+        "{ +Template Name: CopperIngot\n"
+        "  CraftTime: 5\n  { Child Inputs\n    SteelPlate: 2\n  }\n}\n",
+        encoding="utf-8")
+    assert [i for i in run_engine_loader_checks(root, "")
+            if "(chargeur templates)" in i.message] == []
+
+
+def test_decon_feuille_detecte(tmp_path):
+    """Vecu 25/11 : semantique DeconOverride verifiee dans le moteur
+    (SymbolService.CleanActivator + en-tete vanilla) — un template sans
+    `Continue` dont tous les inputs sont des BaseItem est une "feuille" :
+    le deconstructeur rend l'objet LUI-MEME, rendement NUL, aucune erreur
+    au log. Pareil pour `Stop` et pour un template sans inputs."""
+    from core.config_hygiene import scan_decon_feuilles
+    conf = tmp_path / "Content" / "Configuration"
+    conf.mkdir(parents=True)
+    (conf / "ItemsConfig.ecf").write_text(
+        "{ +Item Id: 1, Name: IronIngot\n}\n", encoding="utf-8")
+    (conf / "BlocksConfig.ecf").write_text(
+        "{ +Block Id: 10, Name: BlocSain\n}\n"
+        "{ +Block Id: 11, Name: BlocFeuille\n}\n"
+        "{ +Block Id: 12, Name: BlocStop\n}\n"
+        "{ +Block Id: 13, Name: BlocVide\n}\n"
+        "{ +Block Id: 14, Name: IronResource\n}\n", encoding="utf-8")
+    (conf / "Templates.ecf").write_text(
+        # terminal volontaire : BaseItem -> jamais signale
+        "{ +Template Name: IronIngot\n"
+        "  CraftTime: 5\n  BaseItem: true\n"
+        "  { Child Inputs\n    IronIngot: 1\n  }\n}\n"
+        # sain : Continue pose -> decompose
+        "{ +Template Name: BlocSain\n"
+        "  CraftTime: 5\n  DeconOverride: Continue\n"
+        "  { Child Inputs\n    IronIngot: 2\n  }\n}\n"
+        # feuille : sans Continue, tous inputs BaseItem
+        "{ +Template Name: BlocFeuille\n"
+        "  CraftTime: 5\n"
+        "  { Child Inputs\n    IronIngot: 1\n  }\n}\n"
+        # stop explicite
+        "{ +Template Name: BlocStop\n"
+        "  CraftTime: 5\n  DeconOverride: Stop\n"
+        "  { Child Inputs\n    IronIngot: 1\n  }\n}\n"
+        # sans aucun input
+        "{ +Template Name: BlocVide\n"
+        "  CraftTime: 5\n  DeconOverride: Continue\n"
+        "  { Child Inputs\n  }\n}\n"
+        # recette gratuite vanilla : feuille ACCEPTEE, non signalee
+        "{ +Template Name: BlocLibre\n"
+        "  CraftTime: 5\n  Target: SuitC\n"
+        "  { Child Inputs\n  }\n}\n"
+        # bloc terrain vanilla (hors perimetre) : non signale ici
+        "{ +Template Name: IronResource\n"
+        "  CraftTime: 5\n  DeconOverride: Stop\n"
+        "  { Child Inputs\n    IronIngot: 1\n  }\n}\n",
+        encoding="utf-8")
+    res = scan_decon_feuilles(tmp_path)
+    assert sorted(res) == [("BlocFeuille", "feuille"), ("BlocStop", "stop"),
+                           ("BlocVide", "vide")], res   # IronResource = terrain
+
+    # reparation : Continue sur la feuille -> plus aucun signalement
+    (conf / "Templates.ecf").write_text(
+        "{ +Template Name: IronIngot\n"
+        "  CraftTime: 5\n  BaseItem: true\n"
+        "  { Child Inputs\n    IronIngot: 1\n  }\n}\n"
+        "{ +Template Name: BlocSain\n"
+        "  CraftTime: 5\n  DeconOverride: Continue\n"
+        "  { Child Inputs\n    IronIngot: 2\n  }\n}\n"
+        "{ +Template Name: BlocFeuille\n"
+        "  CraftTime: 5\n  DeconOverride: Continue\n"
+        "  { Child Inputs\n    IronIngot: 1\n  }\n}\n",
+        encoding="utf-8")
+    assert scan_decon_feuilles(tmp_path) == []
+
+
+def test_decon_feuille_via_check_hygiene(tmp_path):
+    """Cablage : le scan apparait dans _check_hygiene en severity warning."""
+    from core.launch_check import _check_hygiene
+    conf = tmp_path / "Content" / "Configuration"
+    conf.mkdir(parents=True)
+    (conf / "ItemsConfig.ecf").write_text(
+        "{ +Item Id: 1, Name: IronIngot\n}\n", encoding="utf-8")
+    (conf / "BlocksConfig.ecf").write_text(
+        "{ +Block Id: 11, Name: BlocFeuille\n}\n", encoding="utf-8")
+    (conf / "Templates.ecf").write_text(
+        "{ +Template Name: IronIngot\n"
+        "  CraftTime: 5\n  BaseItem: true\n"
+        "  { Child Inputs\n    IronIngot: 1\n  }\n}\n"
+        "{ +Template Name: BlocFeuille\n"
+        "  CraftTime: 5\n"
+        "  { Child Inputs\n    IronIngot: 1\n  }\n}\n",
+        encoding="utf-8")
+    issues = [i for i in _check_hygiene(tmp_path) if "deconstructible" in i.message]
+    assert len(issues) == 1, [i.message for i in issues]
+    assert issues[0].severity == "warning"
+    assert "BlocFeuille" in issues[0].message
+
+
+def test_decon_cycle_detecte(tmp_path):
+    """Vecu 25/11 soir : une BOUCLE de decomposition (CrushedStone ->
+    RockDust -> CrushedStone apres retrait des BaseItem) fait boucler la
+    recursion du deconstructeur -> stack overflow -> le client crash
+    nativement SANS MESSAGE des qu'un objet de la boucle est deconstruit.
+    Le scan doit detecter la boucle AVANT le jeu (severity error)."""
+    from core.config_hygiene import scan_decon_cycles
+    conf = tmp_path / "Content" / "Configuration"
+    conf.mkdir(parents=True)
+    (conf / "Templates.ecf").write_text(
+        # boucle : Pierre -> Poussiere -> Pierre
+        "{ +Template Name: Pierre\n"
+        "  CraftTime: 5\n  DeconOverride: Continue\n"
+        "  { Child Inputs\n    Poussiere: 3\n  }\n}\n"
+        "{ +Template Name: Poussiere\n"
+        "  CraftTime: 5\n  DeconOverride: Continue\n"
+        "  { Child Inputs\n    Pierre: 1\n  }\n}\n"
+        # chaine saine : Planche -> Buche (BaseItem = terminateur)
+        "{ +Template Name: Buche\n"
+        "  CraftTime: 5\n  BaseItem: true\n"
+        "  { Child Inputs\n    Pierre: 1\n  }\n}\n"
+        "{ +Template Name: Planche\n"
+        "  CraftTime: 5\n  DeconOverride: Continue\n"
+        "  { Child Inputs\n    Buche: 1\n  }\n}\n",
+        encoding="utf-8")
+    res = scan_decon_cycles(tmp_path)
+    assert len(res) == 1, res
+    assert res[0][0][0] == "Pierre" and res[0][0][-1] == "Pierre"
+
+    # reparation : la boucle est cassee (Poussiere sans inputs de retour)
+    (conf / "Templates.ecf").write_text(
+        "{ +Template Name: Pierre\n"
+        "  CraftTime: 5\n  DeconOverride: Continue\n"
+        "  { Child Inputs\n    Poussiere: 3\n  }\n}\n"
+        "{ +Template Name: Poussiere\n"
+        "  CraftTime: 5\n  DeconOverride: Continue\n"
+        "  { Child Inputs\n  }\n}\n"
+        "{ +Template Name: Buche\n"
+        "  CraftTime: 5\n  BaseItem: true\n"
+        "  { Child Inputs\n    Pierre: 1\n  }\n}\n"
+        "{ +Template Name: Planche\n"
+        "  CraftTime: 5\n  DeconOverride: Continue\n"
+        "  { Child Inputs\n    Buche: 1\n  }\n}\n",
+        encoding="utf-8")
+    assert scan_decon_cycles(tmp_path) == []

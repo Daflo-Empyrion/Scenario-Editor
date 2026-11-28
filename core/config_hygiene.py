@@ -29,6 +29,7 @@ fichier via BackupStore.
 """
 from pathlib import Path
 import re
+from collections import Counter
 
 from core.ai_realism import read_text_raw, write_text_raw
 
@@ -324,14 +325,34 @@ def scan_pda_activations(scenario: Path) -> list:
                         break
                     entree.append(l3)
                     j += 1
-                if m2.group(2) in ("NearPoi", "DialogOption") and not any(
-                        re.search(r"^\s+(Names|Types):", x) for x in entree):
+                if _activation_sans_cible(m2.group(2), entree):
                     out.append((p.name, i + 1, chap, m2.group(2)))
                 i = j
                 continue
             continue
         i += 1
     return out
+
+
+def _activation_sans_cible(check: str, entree: list) -> bool:
+    """Vrai si ce check d'activation exige une cible et n'en porte pas.
+
+    Generalise l'ancien test limite a `NearPoi`/`DialogOption` : la liste des
+    checks qui exigent `Names`/`Types` vient du schema PDA, pas d'une liste
+    recopiee. Vecu 27/11 — `BiomeChanged` sans `Names` crachait a chaque
+    evaluation du PDA « Needs 'Names' with at least one biome name »
+    (`CAA_BiomeChanged_T:-_N:-`), ce que l'ancien scan laissait passer.
+    """
+    from core.pda import schema
+    if check not in schema.CHECKS:
+        return False
+    spec = schema.check_spec(check)
+    if not (spec.uses_names or spec.uses_types):
+        return False
+    if spec.uses_names and spec.uses_types:
+        return not any(re.search(r"^\s+(Names|Types):", x) for x in entree)
+    champ = "Names" if spec.uses_names else "Types"
+    return not any(re.search(r"^\s+" + champ + r":", x) for x in entree)
 
 
 def scan_regen_policy(scenario: Path) -> list:
@@ -805,6 +826,32 @@ def scan_space_poi_groups(scenario: Path) -> list:
     return out
 
 
+_SWALLOW_ENTRY = re.compile(r"-\s*(?:GroupName|Prefab|Type)\s*:")
+_SWALLOW_KEY = re.compile(r"\b(?:CountMinMax|Probability|Pos|Properties)\s*:")
+
+
+def scan_poi_comment_swallow(scenario: Path) -> list:
+    """[(fichier, ligne)] des entrees POI avalees par un COMMENTAIRE.
+
+    Vecu 23/11 (HomeworldArkenian_Inst_Moon) : le script d'insertion des
+    donjons du 15/11 avait perdu les sauts de ligne sur une entree — tout
+    le bloc s'est retrouve apres le `#` du marqueur, donc les 2 donjons
+    n'existaient plus, sans aucune erreur moteur. Un commentaire normal ne
+    porte qu'UNE cle (`# - GroupName: X`) ; une ouverture d'entree PLUS une
+    autre cle POI sur la meme ligne = entree aplatie.
+    """
+    root = Path(scenario)
+    out = []
+    for path in sorted((root / "Playfields").rglob("*.yaml")):
+        for i, ligne in enumerate(read_text_raw(path)[0].splitlines(), 1):
+            strip = ligne.strip()
+            if not strip.startswith("#"):
+                continue
+            if _SWALLOW_ENTRY.search(strip) and _SWALLOW_KEY.search(strip):
+                out.append((str(path.relative_to(root)), i))
+    return out
+
+
 def scan_sector_double_space(scenario: Path) -> list:
     """[(fichier, coordonnees, [playfields])] des secteurs qui portent PLUS
     d'un playfield SPATIAL.
@@ -963,8 +1010,225 @@ def scan_poi_keys(scenario: Path) -> list:
     return out
 
 
-_PDA_TASK_KEYS = ("OnCompletePdaDataOps", "OnCompletePlayfieldOps",
-                  "OnCompletePlayerOps")
+_PDA_TASK_KEYS = None      # rempli depuis le schema PDA (une seule source)
+
+
+def _pda_task_keys() -> tuple:
+    """Cles qui n'existent qu'au niveau TACHE. Source unique :
+    `core.pda.schema.TASK_ADVANCED_KEYS` — une liste recopiee ici avait
+    oublie `OnActivatePlayfieldOps` et laisse passer un chapitre fautif
+    (vecu 23/11 : tout le PDA vide, « Property 'OnActivatePlayfieldOps' not
+    found on type 'Eleon.Pda.ChapterData' »)."""
+    global _PDA_TASK_KEYS
+    if _PDA_TASK_KEYS is None:
+        from core.pda.schema import TASK_ADVANCED_KEYS
+        _PDA_TASK_KEYS = tuple(TASK_ADVANCED_KEYS)
+    return _PDA_TASK_KEYS
+
+
+def scan_pda_chapter_keys(scenario: Path) -> list:
+    """[(fichier, ligne, cle)] des cles de NIVEAU CHAPITRE inconnues du
+    schema `core/pda/schema.py`.
+
+    Vecu 23/11 : `OnActivatePlayfieldOps` ecrit sous le chapitre (cle qui
+    n'existe qu'au niveau tache) fait jeter TOUT le fichier par YamlDotNet —
+    « Property 'OnActivatePlayfieldOps' not found on type
+    'Eleon.Pda.ChapterData' » puis « No or incomplete PDA data » : le jeu
+    tourne, le PDA est **vide**, aucune mission n'existe. Le controle
+    `scan_pda_task_keys` ne l'a pas vu parce qu'il portait une liste
+    recopiee ; celui-ci compare au schema complet, donc il attrape aussi les
+    fautes de frappe sur les cles de chapitre.
+    """
+    from core.pda.schema import CHAPTER_FIELDS, CHAPTER_STRUCTURE_KEYS
+    root = Path(scenario)
+    pda = root / "Extras" / "PDA" / "PDA.yaml"
+    if not pda.is_file():
+        return []
+    connues = {f.key for f in CHAPTER_FIELDS} | set(CHAPTER_STRUCTURE_KEYS)
+    out = []
+    for i, ligne in enumerate(read_text_raw(pda)[0].splitlines(), 1):
+        strip = ligne.strip()
+        if not strip or strip.startswith("#") or not strip.endswith(":"):
+            continue
+        if len(ligne) - len(ligne.lstrip()) != 4:      # 4 = cle de chapitre
+            continue
+        cle = strip[:-1]
+        if cle in _pda_task_keys():                    # deja vu par scan_pda_task_keys
+            continue
+        if cle not in connues:
+            out.append((str(pda.relative_to(root)), i, cle))
+    return out
+
+
+def scan_pda_task_level_keys(scenario: Path) -> list:
+    """[(fichier, ligne, cle)] des cles de NIVEAU CHAPITRE ou ACTION ecrites
+    au niveau TACHE.
+
+    Vecu 26/11 au premier lancement du chapitre d'accueil Frontier : un
+    `Description:` place sous `TaskTitle` (alors que TaskData n'a pas cette
+    propriete) fait jeter TOUT le PDA — « Property 'Description' not found on
+    type 'Eleon.Pda.TaskData' ». Les scans existants ne voyaient pas ce sens :
+    `scan_pda_task_keys` ne cherche que les cles de tache ecrites TROP HAUT,
+    `scan_pda_chapter_keys` ne regarde que l'indentation 4.
+
+    L'indentation seule ne suffit PAS pour ce controle : l'indentation 8 sert
+    aussi aux `Names:`/`Types:` des `ChapterActivation` et aux `Faction:` des
+    `Rewards`. On passe donc par le parseur (enfants directs d'un
+    `TaskTitle`), et la ligne remontee est cherchee dans le texte.
+    """
+    from core.pda.schema import TASK_ADVANCED_KEYS, TASK_FIELDS, TASK_STRUCTURE_KEYS
+    from core.yamllite.parser import parse_yaml_text
+
+    root = Path(scenario)
+    pda = root / "Extras" / "PDA" / "PDA.yaml"
+    if not pda.is_file():
+        return []
+    connues = ({f.key for f in TASK_FIELDS} | set(TASK_STRUCTURE_KEYS)
+               | set(TASK_ADVANCED_KEYS))
+    texte = read_text_raw(pda)[0]
+    lignes = texte.splitlines()
+    out = []
+    try:
+        doc = parse_yaml_text(texte)
+    except Exception:                      # YAML casse : d'autres scans le disent
+        return []
+    for noeud in doc.nodes:
+        if getattr(noeud, "key", None) != "Chapters":
+            continue
+        for chap in noeud.children:
+            for enfant in chap.children:
+                if getattr(enfant, "key", None) != "Tasks":
+                    continue
+                for tache in enfant.children:
+                    for cle in tache.children:
+                        if getattr(cle, "key", None) in (None, "TaskTitle"):
+                            continue
+                        if cle.key in connues:
+                            continue
+                        # localiser la ligne pour le rapport (`raw` est la
+                        # ligne source complete de l'entree)
+                        motif = (getattr(cle, "raw", "") or "").rstrip("\r\n")
+                        ligne = next((i for i, l in enumerate(lignes, 1)
+                                      if l.rstrip() == motif), 0)
+                        out.append((str(pda.relative_to(root)), ligne, cle.key))
+    return out
+
+
+_PDA_PROXIMITY_CHECKS = ("NearPoi", "NearUnit", "NearResource")
+
+def scan_pda_proximity_dialogue_loop(scenario: Path,
+                                     prefix: str = "") -> list:
+    """[(fichier, ligne, chapitre)] des chapitres dont l'ACTIVATION est une
+    proximite ET qui ouvrent un dialogue de chapitre (`StartMessage: dlg;`).
+
+    Vecu 23/11 en jeu : le check `NearPoi` reste vrai tant que le joueur est
+    dans le rayon, donc le `StartMessage: dlg;` rejoue a chaque evaluation —
+    le dialogue se rouvre en boucle des qu'on le ferme et qu'on bouge. Idiome
+    correct : un chapitre-palier sans dialogue (`RepeatConditions` +
+    `ChapterData ... Activatable Never` sur lui-meme) qui chaine le chapitre
+    de mission porteur du dialogue.
+
+    Le corpus Frontier n'a aucun cas reel (0 avant l'arc) : le scan tourne
+    sur tout le fichier, pas seulement sur `prefix`.
+    """
+    root = Path(scenario)
+    pda = root / "Extras" / "PDA" / "PDA.yaml"
+    if not pda.is_file():
+        return []
+    lignes = read_text_raw(pda)[0].splitlines()
+    debuts = [i for i, l in enumerate(lignes, 1)
+              if l.startswith("  - ChapterTitle: ")]
+    fins = [d - 1 for d in debuts[1:]] + [len(lignes)]
+    out = []
+    for debut, fin in zip(debuts, fins):
+        jeton = lignes[debut - 1].split(":", 1)[1].strip()
+        if not jeton.startswith(prefix):
+            continue
+        dans_activation = False
+        proximite = False
+        dialogue = False
+        for ligne in lignes[debut - 1:fin]:
+            strip = ligne.strip()
+            indent = len(ligne) - len(ligne.lstrip())
+            if indent == 4 and strip == "ChapterActivation:":
+                dans_activation = True
+                continue
+            if indent <= 4 and strip and not strip.startswith("-"):
+                dans_activation = False
+            if dans_activation and re.match(
+                    r"-\s*Check:\s*(NearPoi|NearUnit|NearResource)\s*$", strip):
+                proximite = True
+            if indent == 4 and strip.startswith("StartMessage: dlg;"):
+                dialogue = True
+        if proximite and dialogue:
+            out.append((str(pda.relative_to(root)), debut, jeton))
+    return out
+
+
+# `StartMessage`/`CompletedMessage` d'un dialogue : `dlg;<Nom>[;<Nom>;<sec>]|`
+_PDA_DLG_RE = re.compile(r"^(?:StartMessage|CompletedMessage):[ \t]*dlg;([^|]*)")
+
+
+def scan_pda_missing_dialogues(scenario: Path, prefix: str = "pda_FL") -> list:
+    """[(fichier, ligne, nom)] des dialogues cites par NOS chapitres
+    (`prefix`) et absents de `Dialogues.ecf`.
+
+    Vecu 23/11 : un `CompletedMessage: dlg;FL2_Choice|` (ou un `Check:
+    DialogOption` / `Names:`) sans bloc correspondant ne produit AUCUNE erreur
+    au chargement : la mission se valide dans le vide, le joueur ne voit
+    jamais le choix ni son epilogue. `yamlcheck` ne le voit pas non plus.
+
+    Le scan est limite au prefixe de l'arc : le contenu RE2 d'origine contient
+    deja des references mortes (`SM_UCH_FindATrace_*`), on n'ajoute donc
+    aucune erreur de baseline.
+    """
+    root = Path(scenario)
+    pda = root / "Extras" / "PDA" / "PDA.yaml"
+    ecf = root / "Content" / "Configuration" / "Dialogues.ecf"
+    if not pda.is_file() or not ecf.is_file():
+        return []
+    connus = set(re.findall(r"(?m)^\{ \+Dialogue Name: (\w+)",
+                            read_text_raw(ecf)[0]))
+    out = []
+    dedans = False
+    noms_attendus = False
+    indent_noms = 0
+    for i, ligne in enumerate(read_text_raw(pda)[0].splitlines(), 1):
+        entete = re.match(r"^  - ChapterTitle: (\S+)", ligne)
+        if entete:
+            dedans = entete.group(1).startswith(prefix)
+            noms_attendus = False
+            continue
+        if re.match(r"^[A-Za-z_]", ligne):        # cle de niveau 0
+            dedans = False
+            continue
+        if not dedans:
+            continue
+        strip = ligne.strip()
+        m = _PDA_DLG_RE.match(strip)
+        if m:
+            for nom in m.group(1).split(";"):
+                nom = nom.strip()
+                if nom and not nom.isdigit() and nom not in connus:
+                    out.append((str(pda.relative_to(root)), i, nom))
+            noms_attendus = False
+            continue
+        if strip == "Check: DialogOption":
+            noms_attendus = True
+            continue
+        if noms_attendus and strip == "Names:":
+            indent_noms = len(ligne) - len(ligne.lstrip())
+            continue
+        if noms_attendus and indent_noms and strip.startswith("- "):
+            if len(ligne) - len(ligne.lstrip()) <= indent_noms:
+                noms_attendus = False
+                continue
+            nom = strip[2:].strip().strip("'\"")
+            if nom and nom not in connus:
+                out.append((str(pda.relative_to(root)), i, nom))
+            continue
+        noms_attendus = False
+    return out
 
 
 def scan_pda_task_keys(scenario: Path) -> list:
@@ -987,7 +1251,7 @@ def scan_pda_task_keys(scenario: Path) -> list:
         if strip.startswith("#") or not strip.endswith(":"):
             continue
         cle = strip[:-1]
-        if cle not in _PDA_TASK_KEYS:
+        if cle not in _pda_task_keys():
             continue
         indent = len(ligne) - len(ligne.lstrip())
         if indent <= 4:              # 4 = chapitre ; 8 = tache
@@ -1182,3 +1446,444 @@ def scan_deco_showuser(scenario: Path) -> list:
         if visible and shape == "deco":
             out.append((nom, d.get("ShowUser") or "defaut"))
     return out
+
+_CUSTOM_MODEL = "@modelsFrontier/"
+_DAMAGE_KEY = "Mesh-Damage-"
+
+
+def scan_driller_radius(scenario: Path) -> list:
+    """[(item, radius)] : items Class: Driller avec Radius > 5.
+
+    Le moteur plafonne le rayon de creusement des Driller a 5 : toute
+    valeur superieure est refusee au chargement (log client 5232 :
+    "Driller id=1481: Radius must be less or equal 5", vecu 23/11 avec
+    Radius: 8) et le forage reste silencieusement au cap.
+    """
+    path = Path(scenario) / "Content" / "Configuration" / "ItemsConfig.ecf"
+    if not path.is_file():
+        return []
+    out: list = []
+    item = None
+    child_class = None
+    radius = None
+    depth = 0
+    for ln in (path.read_bytes().decode("utf-8-sig", errors="replace")
+               .replace("\r\n", "\n").split("\n")):
+        code = re.sub(r"#.*", "", ln)
+        s = code.strip()
+        if depth == 1 and re.match(r"\{\s*Child\b", s):
+            depth = 2
+            child_class = None
+            radius = None
+            continue
+        if depth == 2 and s == "}":
+            if child_class == "Driller" and radius is not None and radius > 5:
+                out.append((item, radius))
+            depth = 1
+            child_class = None
+            radius = None
+            continue
+        if depth == 1 and s == "}":
+            item = None
+            depth = 0
+            continue
+        if depth == 0 and s.startswith("{"):
+            m = re.search(r"\bName:\s*([^,\s]+)", s)
+            item = m.group(1) if m else None
+            depth = 1
+            continue
+        if depth == 2:
+            m = re.match(r"Class:\s*(\w+)", s)
+            if m:
+                child_class = m.group(1)
+            m = re.match(r"Radius:\s*(\d+)", s)
+            if m:
+                radius = int(m.group(1))
+    return out
+
+
+def _blocks_config(scenario: Path) -> dict:
+    """{nom: {"line": n, "keys": {cle: valeur}, "ref": nom|None}} des blocs
+    de `BlocksConfig.ecf`, lus en texte brut (pas de parse+render)."""
+    path = Path(scenario) / "Content" / "Configuration" / "BlocksConfig.ecf"
+    if not path.is_file():
+        return {}
+    texte = path.read_bytes().decode("utf-8-sig", errors="replace")
+    out: dict = {}
+    cur = None
+    for i, ln in enumerate(texte.replace("\r\n", "\n").split("\n"), 1):
+        s = ln.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith("{") and cur is None:
+            m = re.search(r"(?:^|[{,]\s*)\+?(?:Block\s+)?Name:\s*([^,\s]+)", s)
+            if m:
+                cur = {"line": i, "keys": {}, "ref": None}
+                out[m.group(1)] = cur
+                # Ref peut etre sur la ligne d'entete (cas le plus courant)
+                mr = re.search(r"(?:^|[{,]\s*)Ref:\s*([^,\s]+)", s)
+                if mr:
+                    cur["ref"] = mr.group(1)
+                    cur["keys"]["Ref"] = mr.group(1)
+            continue
+        if s.startswith("}"):
+            cur = None
+            continue
+        if cur is None:
+            continue
+        m = re.match(r"([A-Za-z][\w-]*):\s*([^#]*)", s)
+        if m:
+            cle, val = m.group(1), m.group(2).strip().strip('"')
+            cur["keys"][cle] = val
+            if cle == "Ref":
+                cur["ref"] = val
+    return out
+
+
+def scan_custom_model_damage(scenario: Path) -> list:
+    """[(bloc, ligne, ref)] des blocs a modele custom qui HERITENT de
+    `Mesh-Damage-N` sans le redefinir.
+
+    Le Ref (generateur vanilla) pointe `Mesh/D0..D3`, absents de nos prefabs
+    custom : au chargement le moteur logue « Damage model 'Mesh-Damage-N'
+    not found on block X » et la liste des modeles de degats reste vide — le
+    bloc ne peut plus etre retire au multi-outil (vecu 20/11, GeneratorMST4).
+    Le correctif pointe les cles sur le noeud `Mesh` du prefab custom.
+    """
+    blocks = _blocks_config(scenario)
+    out = []
+    for nom, blk in blocks.items():
+        if not (blk["keys"].get("Model") or "").startswith(_CUSTOM_MODEL):
+            continue
+        if any(k.startswith(_DAMAGE_KEY) for k in blk["keys"]):
+            continue
+        ref, vus = blk["ref"], set()
+        while ref and ref in blocks and ref not in vus:
+            vus.add(ref)
+            if any(k.startswith(_DAMAGE_KEY) for k in blocks[ref]["keys"]):
+                out.append((nom, blk["line"], ref))
+                break
+            ref = blocks[ref]["ref"]
+    return out
+
+
+def scan_dark_faction_palette(scenario: Path) -> list:
+    """[(bloc, ligne)] des blocs qui empruntent `TextureTable: 5`.
+
+    La palette 5 est celle de Rise of the Dark Faction (textures 296-305,
+    flesh/symelit) : l'appliquer a un bloc d'un autre scenario REMPLACE la
+    palette vanilla proposee par le pinceau (vecu 22/11, HullFullLarge :
+    le pinceau des grandes coques n'offrait plus que les textures RDF).
+    """
+    return [(nom, blk["line"]) for nom, blk in _blocks_config(scenario).items()
+            if blk["keys"].get("TextureTable") == "5"]
+
+
+def fix_custom_model_damage(scenario: Path, apply: bool = False, store=None) -> dict:
+    """Pointe `Mesh-Damage-1..4` sur le noeud `Mesh` des blocs a modele custom
+    qui heritaient des chemins vanilla (`Mesh/D0..D3`)."""
+    rep = {"id": "custom_model_damage", "edits": 0, "files": 0, "details": []}
+    cibles = {nom for nom, _line, _ref in scan_custom_model_damage(scenario)}
+    if not cibles:
+        return rep
+    path = Path(scenario) / "Content" / "Configuration" / "BlocksConfig.ecf"
+    text, eol = read_text_raw(path)
+    lignes = text.split("\n")
+    out, cur, n = [], None, 0
+    for ln in lignes:
+        s = ln.strip()
+        if s.startswith("{") and cur is None:
+            m = re.search(r"(?:^|[{,]\s*)\+?(?:Block\s+)?Name:\s*([^,\s]+)", s)
+            if m:
+                cur = m.group(1)
+                out.append(ln)
+                if cur in cibles:
+                    ind = re.match(r"[ \t]*", ln).group(0) + "  "
+                    for k in range(1, 5):
+                        out.append(f"{ind}{_DAMAGE_KEY}{k}: Mesh/D{k - 1}")
+                    n += 4
+                continue
+        if s.startswith("}"):
+            cur = None
+        out.append(ln)
+    if n:
+        if apply:
+            _apply(path, "\n".join(out), eol, store)
+        rep["files"] = 1
+        rep["edits"] = n
+        rep["details"].append(f"BlocksConfig.ecf : {n} cle(s) ajoutee(s)")
+    return rep
+
+
+# ---------------------------------------------------------------------------
+# Cles ECF dupliquees dans un bloc (vecu 21/11, Frontier_WindTurbineIdle) :
+# le parseur du jeu ajoute chaque propriete dans un dictionnaire par nom et
+# lève « ArgumentException: An item with the same key has already been
+# added » puis NRE au demarrage — le scenario ne charge pas. Notre parseur
+# interne tolere les doublons : le controle prelaunch est le seul garde-fou.
+# ---------------------------------------------------------------------------
+
+_KEY_RE = re.compile(r"^\s*([A-Za-z0-9_]+)\s*:")
+
+
+def _header_keys(header: str) -> list:
+    """Cles de la ligne d'entete d'un bloc `{ ... Name: X, Ref: Y`.
+
+    Un `Name` AVANT la premiere virgule est l'identifiant de l'element
+    (`{ Block Name: X`, `{ Element Name: X`, `{ +Dialogue Name: X`) et non
+    une propriete stockee : le meme nom peut donc exister dans le corps
+    sans etre un doublon (BAIConfig.ecf : 215 faux positifs sinon)."""
+    header = header.split("#", 1)[0]
+    ident, _, props = header.partition(",")
+    keys = [k for k in re.findall(r"([A-Za-z0-9_]+)\s*:", ident) if k != "Name"]
+    return keys + re.findall(r"([A-Za-z0-9_]+)\s*:", props)
+
+
+def scan_ecf_duplicate_keys(scenario: Path) -> list:
+    """[(fichier, line, cle)] des proprietes declarees DEUX fois dans le
+    meme bloc ECF (meme niveau d'accolades)."""
+    conf = Path(scenario) / "Content" / "Configuration"
+    out = []
+    for path in sorted(conf.glob("*.ecf")) if conf.is_dir() else []:
+        lines = (path.read_bytes().decode("utf-8", errors="replace")
+                 .replace("\r\n", "\n").split("\n"))
+        stack = []
+        for i, raw in enumerate(lines, 1):
+            ln = raw.strip()
+            if ln.startswith("#") or not ln:
+                continue
+            if _MONOLINE_RE.match(raw):
+                counter = Counter(_header_keys(_MONOLINE_RE.match(raw).group(2)))
+                out.extend((path.name, i, k) for k, c in counter.items() if c > 1)
+                continue
+            if ln.startswith("{"):
+                stack.append(Counter(_header_keys(ln)))
+                continue
+            if ln.startswith("}"):
+                if stack:
+                    stack.pop()
+                continue
+            m = _KEY_RE.match(raw)
+            if not m or not stack:
+                continue
+            key = m.group(1)
+            stack[-1][key] += 1
+            if stack[-1][key] == 2:
+                out.append((path.name, i, key))
+    return out
+
+
+def fix_ecf_duplicate_keys(scenario: Path, apply: bool = False, store=None) -> dict:
+    """Supprime les lignes de proprietes dupliquees (la PREMIERE occurrence
+    gagne), bloc par bloc et niveau par niveau."""
+    rep = {"id": "ecf_duplicate_keys", "edits": 0, "files": 0, "details": []}
+    conf = Path(scenario) / "Content" / "Configuration"
+    for path in sorted(conf.glob("*.ecf")) if conf.is_dir() else []:
+        lines = (path.read_bytes().decode("utf-8", errors="replace")
+                 .replace("\r\n", "\n").split("\n"))
+        stack, drop = [], set()
+        for i, raw in enumerate(lines, 1):
+            ln = raw.strip()
+            if ln.startswith("#") or not ln:
+                continue
+            if _MONOLINE_RE.match(raw):
+                continue
+            if ln.startswith("{"):
+                stack.append(Counter(_header_keys(ln)))
+                continue
+            if ln.startswith("}"):
+                if stack:
+                    stack.pop()
+                continue
+            m = _KEY_RE.match(raw)
+            if not m or not stack:
+                continue
+            stack[-1][m.group(1)] += 1
+            if stack[-1][m.group(1)] > 1:
+                drop.add(i)
+        if not drop:
+            continue
+        out = [ln for i, ln in enumerate(lines, 1) if i not in drop]
+        if apply:
+            _apply(path, "\n".join(out), "\r\n", store)
+        rep["files"] += 1
+        rep["edits"] += len(drop)
+        rep["details"].append(path.name + " : " + str(len(drop)) + " cle(s)")
+    return rep
+
+
+# ---- Decon : feuilles et templates sans rendement (vecu 25/11) ------------
+# Semantique moteur (SymbolService.CleanActivator, verifiee le 25/11) : un
+# objet est decompose en `Inputs` seulement si son template n'est pas
+# "feuille" — feuille si `DeconOverride: Stop`, `BaseItem: true`, ou tous
+# inputs terminaux (BaseItem ou sans template) ; une feuille est rendue a
+# l'identique, rendement NUL. Sans `Continue`, nos templates familles (inputs
+# tous BaseItem) ne rendaient rien, sans aucune erreur au log.
+
+_DECON_BLOCK_RE = re.compile(r"\{\s*\+?(Template|Item|Block)\b[^,}]*,?\s*Name:\s*([^\s,}]+)")
+
+
+def _decon_blocs(texte: str) -> dict:
+    """{nom: (type, corps)} des blocs de premier niveau, commentaires ignores."""
+    texte = texte.replace("\r\n", "\n")
+    hors = []          # # et " " neutralises (meme longueurs)
+    i, n, inq = 0, len(texte), False
+    buf = list(texte)
+    while i < n:
+        c = texte[i]
+        if inq:
+            if c == '"':
+                inq = False
+            elif c != "\n":
+                buf[i] = " "
+        elif c == "#":
+            while i < n and texte[i] != "\n":
+                buf[i] = " "
+                i += 1
+            continue
+        elif c == '"':
+            inq = True
+            buf[i] = " "
+        i += 1
+    net = "".join(buf)
+    out, prof, debut = {}, 0, None
+    for i, c in enumerate(net):
+        if c == "{":
+            if prof == 0:
+                debut = i
+            prof += 1
+        elif c == "}":
+            prof -= 1
+            if prof == 0 and debut is not None:
+                blk = texte[debut:i + 1]
+                ent = re.match(r"\s*\{\s*\+?\w+\b[^,}]*,?\s*Name:\s*([^\s,}]+)", blk)
+                if ent:
+                    out[ent.group(1)] = blk
+                debut = None
+    return out
+
+
+def _decon_inputs(corps: str) -> list:
+    m = re.search(r"\{\s*Child\s+Inputs(.*?)\}", corps, re.S)
+    return re.findall(r"^\s*([A-Za-z_]\w*)\s*:", m.group(1), re.M) if m else []
+
+
+def scan_decon_feuilles(scenario: Path) -> list:
+    """[(nom, raison)] des objets (hors terrain, hors objets de test) dont le
+    template rend l'objet LUI-MEME au lieu de ses ingredients :
+    - 'stop'    : DeconOverride: Stop explicite ;
+    - 'vide'    : template sans aucun input, soit avec Continue (temps NaN),
+      soit en recette decon pure `Target: ""` (rendement nul) ; une recette
+      gratuite vanilla (Target non vide, sans Continue) est une feuille
+      ACCEPTEE (decon sans effet, pas d'exploit possible) ;
+    - 'feuille' : sans Continue et tous les inputs sont terminaux (BaseItem
+      ou sans template).
+    Les BaseItem eux-memes sont des terminaux VOLONTAIRES : non signales.
+    """
+    conf = Path(scenario) / "Content" / "Configuration"
+    fich_tpl = conf / "Templates.ecf"
+    if not fich_tpl.is_file():
+        return []
+    tpl = {n: c for n, c in _decon_blocs(
+        fich_tpl.read_bytes().decode("utf-8", errors="replace")).items()}
+    objets = {}
+    for nom_fich in ("BlocksConfig.ecf", "ItemsConfig.ecf"):
+        p = conf / nom_fich
+        if p.is_file():
+            objets.update(_decon_blocs(
+                p.read_bytes().decode("utf-8", errors="replace")))
+    terrain = set()
+    base = Path(BASE_CONFIG) / "BlocksConfig.ecf"
+    if base.is_file():
+        for m in re.finditer(r"\{\s*\+?Block Id:\s*(\d+),\s*Name:\s*([^\s,}]+)",
+                             base.read_bytes().decode("utf-8", errors="replace")):
+            if int(m.group(1)) <= 255:
+                terrain.add(m.group(2))
+
+    def est_baseitem(corps):
+        return bool(re.search(r"(?m)^\s*BaseItem:\s*true\b", corps))
+
+    def decon(corps):
+        m = re.search(r"(?m)^\s*DeconOverride:\s*(\w+)", corps)
+        return m.group(1) if m else ""
+
+    out = []
+    for nom, corps in objets.items():
+        if nom in terrain:
+            continue
+        if re.match(r"^(Test|OreTemplate|ComponentsTemplate|FoodTemplate)", nom) \
+                or nom.endswith("Template") or nom.startswith("SpawnEgg"):
+            continue
+        t = tpl.get(nom)
+        if t is None:
+            continue                    # sans template : scan dedie ailleurs
+        if est_baseitem(t):
+            continue                    # terminal volontaire
+        ov = decon(t)
+        if ov == "Stop":
+            out.append((nom, "stop"))
+        elif not _decon_inputs(t):
+            # recette gratuite vanilla (Target non vide, pas de Continue) :
+            # feuille acceptee (decon sans effet, pas d'exploit possible)
+            if ov == "Continue" or re.search(r'(?m)^\s*Target:\s*""\s*$', t):
+                out.append((nom, "vide"))
+        elif ov != "Continue":
+            decomposable = any(
+                i in tpl and not est_baseitem(tpl[i]) for i in _decon_inputs(t))
+            if not decomposable:
+                out.append((nom, "feuille"))
+    return out
+
+
+def scan_decon_cycles(scenario: Path) -> list:
+    """[(chemin,)] des boucles de decomposition (A -> B -> ... -> A) dans
+    Templates.ecf : la recursion du deconstructeur ne termine pas ->
+    stack overflow -> le client crash NATIVEMENT, sans message
+    (vecu 25/11 soir : CrushedStone -> RockDust -> CrushedStone,
+    WoodLogs -> WoodPlanks -> WoodLogs, 2 auto-references NPC).
+
+    Un template est consideré decomposable si : pas `BaseItem`, pas
+    `Stop`, inputs non vides, et (`Continue` ou au moins un input dont le
+    template existe sans etre `BaseItem`). Les BaseItem sont les
+    terminateurs de la recursion.
+    """
+    conf = Path(scenario) / "Content" / "Configuration"
+    fich = conf / "Templates.ecf"
+    if not fich.is_file():
+        return []
+    tpl = _decon_blocs(fich.read_bytes().decode("utf-8", errors="replace"))
+
+    def est_base(corps):
+        return bool(re.search(r"(?m)^\s*BaseItem:\s*true\b", corps))
+
+    def ov(corps):
+        m = re.search(r"(?m)^\s*DeconOverride:\s*(\w+)", corps)
+        return m.group(1) if m else ""
+
+    graphe = {}
+    for nom, corps in tpl.items():
+        if est_base(corps) or ov(corps) == "Stop":
+            continue
+        ins = _decon_inputs(corps)
+        if not ins:
+            continue
+        if ov(corps) != "Continue" and not any(
+                i in tpl and not est_base(tpl[i]) for i in ins):
+            continue                        # feuille : pas de recursion
+        graphe[nom] = ins
+
+    cycles, vus = [], set()
+
+    def dfs(nom, chemin):
+        if nom in chemin:
+            cycles.append(tuple(chemin[chemin.index(nom):] + [nom]))
+            return
+        if nom in vus or nom not in graphe:
+            return
+        vus.add(nom)
+        for i in graphe[nom]:
+            dfs(i, chemin + [nom])
+
+    for n in list(graphe):
+        dfs(n, [])
+    return [(c,) for c in cycles]

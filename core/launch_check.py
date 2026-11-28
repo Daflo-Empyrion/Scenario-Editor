@@ -895,6 +895,7 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
     from core.config_hygiene import (scan_dialogue_blocs_non_fermes,
                                      scan_dialogue_dup_vars,
                                      scan_dialogue_etats_manquants,
+                                     scan_ecf_duplicate_keys,
                                      scan_ecf_valeurs_coupees,
                                      scan_dialogue_fonctions_manquantes,
                                      scan_dialogue_functions,
@@ -905,9 +906,12 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                                      scan_sector_double_space,
                                      scan_pda_task_keys,
                                      scan_poi_keys,
+                                     scan_poi_comment_swallow,
                                      scan_space_poi_groups,
                                      scan_sun_warp_targets,
-                                     scan_static_probability)
+                                     scan_static_probability,
+                                     scan_custom_model_damage,
+                                     scan_dark_faction_palette)
     issues: list[LaunchIssue] = []
 
     monolignes = scan_ecf_monoline(root)
@@ -923,6 +927,18 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                     f"{' ...' if len(par_fichier) > 4 else ''}) : lecture "
                     f"avortee « config line N is malformed » puis NRE",
             fix="core/config_hygiene.py : fix_ecf_monoline"))
+
+    doublons = scan_ecf_duplicate_keys(root)
+    if doublons:
+        vue = ", ".join(f"{v[0]}:{v[2]} (ligne {v[1]})" for v in doublons[:4])
+        issues.append(LaunchIssue(
+            check="hygiene", path="Content/Configuration", line=0,
+            severity="error",
+            message=f"{len(doublons)} cle(s) ECF declaree(s) DEUX fois dans le "
+                    f"meme bloc ({vue}{' ...' if len(doublons) > 4 else ''}) : "
+                    f"« ArgumentException: An item with the same key has "
+                    f"already been added » puis NRE au chargement",
+            fix="core/config_hygiene.py : fix_ecf_duplicate_keys"))
 
     coupees = scan_ecf_valeurs_coupees(root)
     if coupees:
@@ -1044,6 +1060,39 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                     f"value » et valeur IGNOREE",
             fix="core/config_hygiene.py : fix_hitpoints_type"))
 
+    # Bloc a modele custom qui herite de Mesh-Damage-N (Mesh/D0..D3 du Ref
+    # vanilla) : le moteur logue « Damage model not found », la liste des
+    # degats reste vide et le bloc ne peut plus etre retire au multi-outil
+    # (vecu 20/11, GeneratorMST4).
+    degats = scan_custom_model_damage(root)
+    if degats:
+        noms = ", ".join(f"{n} (Ref {r})" for n, _l, r in degats[:4])
+        issues.append(LaunchIssue(
+            check="hygiene", path="Content/Configuration/BlocksConfig.ecf",
+            line=degats[0][1], severity="warning",
+            message=f"{len(degats)} bloc(s) a modele custom heritent de "
+                    f"Mesh-Damage-N (chemins Mesh/D0..D3 absents du prefab) "
+                    f": « Damage model not found » et bloc impossible a "
+                    f"retirer au multi-outil ({noms}"
+                    f"{' ...' if len(degats) > 4 else ''})",
+            fix="core/config_hygiene.py : fix_custom_model_damage"))
+
+    # TextureTable: 5 = palette de Rise of the Dark Faction (textures
+    # 296-305, flesh/symelit) : sur un bloc d'un autre scenario elle
+    # REMPLACE la palette vanilla du pinceau (vecu 22/11, HullFullLarge).
+    palette_df = scan_dark_faction_palette(root)
+    if palette_df:
+        noms = ", ".join(n for n, _l in palette_df[:4])
+        issues.append(LaunchIssue(
+            check="hygiene", path="Content/Configuration/BlocksConfig.ecf",
+            line=palette_df[0][1], severity="warning",
+            message=f"{len(palette_df)} bloc(s) empruntent TextureTable: 5 "
+                    f"(palette Dark Faction, textures 296-305) : le pinceau "
+                    f"n'offre plus la palette vanilla de ces blocs ({noms}"
+                    f"{' ...' if len(palette_df) > 4 else ''})",
+            fix="retirer TextureTable: 5 du bloc (palette RDF) : "
+                "IsTextureable: true seul suffit"))
+
     # UnlockLevel > 25 : le cap joueur est 25 (XP clampee a 500000 dans le
     # client, aucune table de niveaux en config) -> l'objet n'est JAMAIS
     # debloquable par montee de niveau (fiche cerveau
@@ -1158,6 +1207,19 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
             fix="commenter la cle `GroupName:` orpheline (bloc a moitie "
                 "commente) ou fournir un prefab pour le groupe"))
 
+    # Entree POI aplatie dans un commentaire : le moteur ignore la ligne, le
+    # POI n'existe pas (vecu 23/11 : 2 donjons perdus sur une lune).
+    avalees = scan_poi_comment_swallow(root)
+    if avalees:
+        issues.append(LaunchIssue(
+            check="hygiene", path=avalees[0][0], line=avalees[0][1],
+            severity="warning",
+            message=f"{len(avalees)} entree(s) POI avalee(s) par un "
+                    f"commentaire ({', '.join(f'{f}:{n}' for f, n in avalees[:3])}"
+                    f"{' ...' if len(avalees) > 3 else ''}) : sauts de ligne "
+                    f"perdus, le POI n'est jamais lu (aucune erreur moteur)",
+            fix="reecrire l'entree sur plusieurs lignes (une cle par ligne)"))
+
     # En-tete du Sectors.yaml perdu : le jeu ne parse plus la galaxie et
     # refuse de lancer (vecu 13/11, reecriture du fichier).
     entete = scan_sectors_header(root)
@@ -1215,6 +1277,76 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
             fix="supprimer l'entree (jamais declenchable) ou remplir "
                 "Names/Types selon l'intention du chapitre"))
 
+    # Cle de niveau chapitre INCONNUE du schema : YamlDotNet jette tout le
+    # fichier, PDA vide, aucune mission (vecu 23/11 : OnActivatePlayfieldOps
+    # ecrit sous le chapitre).
+    from core.config_hygiene import scan_pda_chapter_keys
+    pda_inconnues = scan_pda_chapter_keys(root)
+    if pda_inconnues:
+        issues.append(LaunchIssue(
+            check="hygiene", path=pda_inconnues[0][0],
+            line=pda_inconnues[0][1], severity="error",
+            message=f"{len(pda_inconnues)} cle(s) inconnue(s) au niveau "
+                    f"chapitre PDA "
+                    f"({', '.join(sorted({c[2] for c in pda_inconnues}))}) : "
+                    f"YamlDotNet rejette TOUT le fichier — « No or "
+                    f"incomplete PDA data », PDA vide, plus aucune mission",
+            fix="supprimer la cle ou la deplacer au niveau tache (indentation "
+                "8 espaces) si elle y existe"))
+
+    # Cle de niveau chapitre/action ecrite au niveau TACHE : TaskData ne la
+    # connait pas, YamlDotNet rejette TOUT le fichier (vecu 26/11 : un
+    # `Description` sous `TaskTitle` — « Property 'Description' not found on
+    # type 'Eleon.Pda.TaskData' », plus aucune mission).
+    from core.config_hygiene import scan_pda_task_level_keys
+    pda_niv_tache = scan_pda_task_level_keys(root)
+    if pda_niv_tache:
+        issues.append(LaunchIssue(
+            check="hygiene", path=pda_niv_tache[0][0],
+            line=pda_niv_tache[0][1], severity="error",
+            message=f"{len(pda_niv_tache)} cle(s) inconnue(s) au niveau tache "
+                    f"PDA "
+                    f"({', '.join(sorted({c[2] for c in pda_niv_tache}))}) : "
+                    f"YamlDotNet rejette TOUT le fichier — « Property ... not "
+                    f"found on type 'Eleon.Pda.TaskData' », PDA vide, plus "
+                    f"aucune mission",
+            fix="supprimer la cle de la tache : le texte va dans la "
+                "Description de l'action ou du chapitre"))
+
+    # Activation de chapitre par PROXIMITE qui ouvre un dialogue de chapitre :
+    # le check reste vrai dans le rayon, le dialogue rejoue en boucle (vecu
+    # 23/11 en jeu — fermer et bouger le rouvrait sans fin).
+    from core.config_hygiene import scan_pda_proximity_dialogue_loop
+    pda_loop = scan_pda_proximity_dialogue_loop(root)
+    if pda_loop:
+        issues.append(LaunchIssue(
+            check="hygiene", path=pda_loop[0][0], line=pda_loop[0][1],
+            severity="error",
+            message=f"{len(pda_loop)} chapitre(s) active(s) par proximite et "
+                    f"porteurs d'un `StartMessage: dlg;` "
+                    f"({', '.join(sorted({c[2] for c in pda_loop}))}) : le "
+                    f"dialogue se rouvre en boucle tant qu'on reste dans le "
+                    f"rayon",
+            fix="passer par un chapitre-palier sans dialogue (RepeatConditions"
+                " + ChapterData ... Activatable Never) qui chaine le chapitre"
+                " de mission"))
+
+    # Dialogue de l'arc « La Ligne de Front » absent de Dialogues.ecf : la
+    # mission se valide dans le vide (pas de choix, pas d'epilogue) et le
+    # log n'en dit rien (vecu previsible 23/11, scan limite a pda_FL*).
+    from core.config_hygiene import scan_pda_missing_dialogues
+    pda_dlg = scan_pda_missing_dialogues(root)
+    if pda_dlg:
+        issues.append(LaunchIssue(
+            check="hygiene", path=pda_dlg[0][0], line=pda_dlg[0][1],
+            severity="error",
+            message=f"{len(pda_dlg)} dialogue(s) de mission introuvable(s) "
+                    f"dans Dialogues.ecf "
+                    f"({', '.join(sorted({d[2] for d in pda_dlg}))}) : "
+                    f"chapitre muet, choix et epilogue jamais affiches",
+            fix="relancer `tools/conflict_passes.py --apply` (passe "
+                "frontline_dialogues) ou corriger le nom du bloc"))
+
     # Deux playfields SPATIAUX dans un meme secteur : jamais dans le corpus
     # vanille (0 sur 360). Le second fait creer au moteur un POI sans donnees
     # de playfield -> NRE a la creation de partie, systematique (vecu 13/11).
@@ -1264,6 +1396,23 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                     f"(InstancingManager.AddPrefab)",
             fix="remettre ShowUser: No sur ces blocs (ou retirer la ligne "
                 "ShowUser pour heriter du parent)"))
+
+    # Rayon de creusement des Driller : cap moteur a 5. Vecu 23/11 :
+    # DrillAttachmentCVT2Weapon avec Radius: 8 -> log client 5232
+    # "Driller id=1481: Radius must be less or equal 5", le forage reste
+    # silencieusement au cap (pas de crash, donnee ignoree).
+    from core.config_hygiene import scan_driller_radius
+    driller = scan_driller_radius(root)
+    if driller:
+        issues.append(LaunchIssue(
+            check="hygiene", path="Content/Configuration/ItemsConfig.ecf",
+            line=0, severity="warning",
+            message=f"{len(driller)} Driller avec Radius > 5 "
+                    f"({', '.join(f'{n}:{r}' for n, r in driller[:4])}"
+                    f"{' ...' if len(driller) > 4 else ''}) : le moteur "
+                    f"refuse la valeur, le forage reste au cap",
+            fix="reduire Radius a <= 5 (log moteur 'Radius must be less "
+                "or equal 5')"))
 
     # --- politique de regeneration des POI (ressources en tension) ---
     # RegenAfter laisse a 720 sur un POI de combat = ressources infinies : le
@@ -1333,6 +1482,44 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                     f"aux degats retombe sur le defaut — vecu 12/11",
             fix="declarer ces materiaux dans MaterialConfig.ecf ou pointer une "
                 "entite existante (ex. metal), voir docs/limites_moteur.md"))
+
+    # Templates "feuille" (Stop / sans Continue / sans inputs) : le
+    # deconstructeur rend l'objet LUI-MEME au lieu des ingredients, sans
+    # aucune erreur au log (vecu 25/11 : semantique DeconOverride verifiee
+    # dans SymbolService.CleanActivator).
+    from core.config_hygiene import scan_decon_feuilles
+    feuilles = scan_decon_feuilles(root)
+    if feuilles:
+        vus = sorted({f"{n} ({r})" for n, r in feuilles})
+        issues.append(LaunchIssue(
+            check="hygiene", path="Content/Configuration/Templates.ecf", line=0,
+            severity="warning",
+            message=f"{len(feuilles)} objet(s) non deconstructible(s) : le "
+                    f"deconstructeur rend l'objet lui-meme au lieu de ses "
+                    f"ingredients ({', '.join(vus[:6])}"
+                    f"{' ...' if len(vus) > 6 else ''})",
+            fix="poser DeconOverride: Continue (ou remplir les inputs vides), "
+                "voir tools/_decon_tout.py et docs/limites_moteur.md"))
+
+    # Boucles de decomposition (A -> B -> ... -> A) : la recursion du
+    # deconstructeur ne termine pas -> stack overflow -> crash NATIF du
+    # client sans message (vecu 25/11 soir : CrushedStone -> RockDust ->
+    # CrushedStone, WoodLogs -> WoodPlanks -> WoodLogs, 2 NPC auto-refs).
+    from core.config_hygiene import scan_decon_cycles
+    boucles = scan_decon_cycles(root)
+    if boucles:
+        vus = [" -> ".join(c[0]) for c in boucles]
+        issues.append(LaunchIssue(
+            check="hygiene", path="Content/Configuration/Templates.ecf", line=0,
+            severity="error",
+            message=f"{len(boucles)} boucle(s) de decomposition "
+                    f"({', '.join(vus[:3])}{' ...' if len(vus) > 3 else ''}) : "
+                    f"la recursion du deconstructeur ne termine pas, le "
+                    f"client crash nativement sans message des qu'un objet "
+                    f"de la boucle est deconstruit — vecu 25/11 soir",
+            fix="casser la boucle : supprimer un template de la chaine (il "
+                "devient ignore silencieusement) ou retirer le flag "
+                "BaseItem/auto-reference, voir docs/limites_moteur.md"))
 
     for fichier, ligne in scan_ecf_openline(root):
         issues.append(LaunchIssue(
@@ -1511,7 +1698,10 @@ def _check_conflict(root: Path) -> list[LaunchIssue]:
         except OSError:
             continue
         sans_def += cw._ensure_poi_space_defense(space, actifs)[1]
-        derive += cw._ensure_space_units(space, cw._space_roster(pf))[1]
+        # derive = blocs marques hors modele (faction/patrouille), PAS une
+        # difference de densite : le scenario peut choisir un profil allege
+        # (roster/counts) sans que ce soit une anomalie (vecu 23/11).
+        derive += cw.space_patrol_drift(space, cw._space_roster(pf))
     if sans_def:
         issues.append(LaunchIssue(
             check="conflict", path="Playfields/*/space_dynamic.yaml", line=0,
