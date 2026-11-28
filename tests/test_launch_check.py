@@ -2203,12 +2203,22 @@ def test_template_without_crafttime_or_with_negative_input_is_error(tmp_path):
             if "(chargeur templates)" in i.message] == []
 
 
-def test_decon_feuille_detecte(tmp_path):
+def test_decon_feuille_detecte(tmp_path, monkeypatch):
     """Vecu 25/11 : semantique DeconOverride verifiee dans le moteur
     (SymbolService.CleanActivator + en-tete vanilla) — un template sans
     `Continue` dont tous les inputs sont des BaseItem est une "feuille" :
     le deconstructeur rend l'objet LUI-MEME, rendement NUL, aucune erreur
     au log. Pareil pour `Stop` et pour un template sans inputs."""
+    from core import config_hygiene
+    # le filtre "terrain" lit le jeu installe via BASE_CONFIG : sur la CI il
+    # n'existe pas, donc IronResource (bloc de la fixture) etait signale a
+    # tort (echec CI 28/11). On pointe BASE_CONFIG sur un BlocksConfig
+    # temporaire qui declare IronResource terrain (Id <= 255) : hermetique.
+    base = tmp_path / "Base" / "Configuration"
+    base.mkdir(parents=True)
+    (base / "BlocksConfig.ecf").write_text(
+        "{ +Block Id: 14, Name: IronResource\n}\n", encoding="utf-8")
+    monkeypatch.setattr(config_hygiene, "BASE_CONFIG", str(base))
     from core.config_hygiene import scan_decon_feuilles
     conf = tmp_path / "Content" / "Configuration"
     conf.mkdir(parents=True)
