@@ -80,6 +80,30 @@ T3_RELICS = 20
 RELIC_ITEM = 'AncientRelics'
 AIDE_COMMERCE_FILE = 'Console_Commerce_Aide.html'   # <scenario>/SharedData
 
+# --- Marchand prive UCH (PHASE 4 du plan de retention) --------------------
+# Le palier de reputation UCH OUVRE des achats qui n'existent nulle part
+# ailleurs. 24 001 = frontiere « Honore » de DefReputation.ecf (le joueur
+# demarre a 20 000 : rien n'est offert). Prix tres au-dessus du marche : le
+# palier donne un ACCES, pas une remise. (item, quantite, prix total)
+PRIVE_REP = 24001
+PRIVE = (
+    ('15mmBulletT2', 200, 6000),
+    ('SciFiCannonPlasmaCharge', 100, 9000),
+    ('FrontierCombatArmorHeavy', 1, 45000),
+    ('DetectorCVEpicUpgradeKit', 1, 30000),
+    ('DrillEpic', 1, 25000),
+)
+
+
+def _prive_dispo(items_connus) -> list:
+    """Marchand prive reduit aux objets que `ItemsConfig` connait : un nom
+    absent du fichier ne donnerait rien a l'achat, sans un mot au log.
+    (`items_connus` = None -> on ne filtre pas ; le catalogue des
+    commercants, lui, ne contient PAS ces objets, c'est tout l'interet.)"""
+    if items_connus is None:
+        return list(PRIVE)
+    return [e for e in PRIVE if e[0] in items_connus]
+
 
 def slug(name: str) -> str:
     return re.sub(r'[^A-Za-z0-9]+', '_', name).strip('_')
@@ -571,7 +595,7 @@ def _prix(px: int, kind: str, tag: str) -> int:
 
 
 def _build_dialogues(traders, catalog, lic_price, budget, reapro, tag='',
-                     names=None):
+                     names=None, items_connus=None):
     """Arbre de la console. tag='' = T1 ; tag='2' = T2 (memes noeuds,
     suffixe 2 sur les noms, sur Frontier_Spent/Restock et sur les flags
     Frontier_Active{tag}{w} : CHAQUE console a ses propres commercants
@@ -581,6 +605,7 @@ def _build_dialogues(traders, catalog, lic_price, budget, reapro, tag='',
     D = []
     slugs = [slug(t) for t in traders]
     names = names or {}
+    prive = _prive_dispo(items_connus)
 
     def dn(key):
         """Nom affiche : traduit (FR puis EN) sinon nom interne."""
@@ -629,14 +654,21 @@ def _build_dialogues(traders, catalog, lic_price, budget, reapro, tag='',
     # (vecu 17/11 : options 1,2,8,9 -> l'aide en 8 n'apparaissait pas)
     nopt = 0
 
-    def hub_opt(text, nxt, execute=None):
+    def hub_opt(text, nxt, execute=None, cond=None):
         nonlocal nopt
         nopt += 1
-        return _opt(nopt, text, nxt, execute=execute)
+        return _opt(nopt, text, nxt, cond=cond, execute=execute)
 
     hub += hub_opt('Mes boutiques actives', f'Frontier_THub_shops{tag}_p1')
     hub += hub_opt('Activer un commerçant (1 licence)',
                    f'Frontier_THub_act{tag}_p1')
+    # Marchand prive : la reputation UCH OUVRE un achat (PHASE 4 du plan de
+    # retention : un palier doit debloquer, pas seulement payer mieux).
+    # 24 001 = frontiere « Honore » de DefReputation.ecf ; le joueur demarre
+    # a 20 000, donc le palier n'est pas offert au depart.
+    if prive:
+        hub += hub_opt('Marchand privé UCH (Honoré)', f'Frontier_Tprive{tag}',
+                       cond=f'GetReputation(Faction.UCH) >= {PRIVE_REP}')
     # vente automatique du container « VENTE » : T2 et T3, jamais T1
     # (choix de jeu : il faut au moins une T2 pour vendre en un clic)
     if tag in ('2', '3'):
@@ -662,6 +694,32 @@ def _build_dialogues(traders, catalog, lic_price, budget, reapro, tag='',
              '  Option_1: "Retour"\n'
              f'  OptionNext_1: Frontier_TraderHub{tag}\n'
              '}\n')
+
+    if prive:
+        # Une seule fonction pour TOUS les articles : l'Execute d'une option
+        # est tronque a 150 caracteres (vecu), le corps vit donc ici. Achat
+        # sec, sans stock ni pages de quantite : le marchand prive vend cher
+        # et a l'unite, ce qui n'est pas la boutique d'un commercant.
+        corps = ['void Frontier_Prive' + tag + '(int k) {<nl>',
+                 "  string it = '';<nl>  int nb = 0;<nl>  int px = 0;<nl>"]
+        for i, (item, qty, prix) in enumerate(prive, 1):
+            corps.append(f"  if (k == {i}) {{ it = '{item}'; nb = {qty}; "
+                         f"px = {prix}; }}<nl>")
+        corps.append("  if (it == '' || Player.Credit < px) { return;<nl>")
+        corps.append("  }<nl>  Player.Credit -= px;<nl>  AddItem(it, nb);<nl>}")
+        lignes = ['  NPCName: "Marchand privé UCH"',
+                  '  Output: "Réservé aux Honorés de l\'UCH. Votre crédit : '
+                  '{Player.Credit} cr. Le marchand ne fait pas de crédit."',
+                  '  Functions: "' + ''.join(corps) + '"']
+        n = 0
+        for item, qty, prix in prive:
+            n += 1
+            lignes += _opt(n, f'{names.get(item, item)} ×{qty} — {prix} cr',
+                           f'Frontier_Tprive{tag}',
+                           execute=f'Frontier_Prive{tag}({n})')
+        n += 1
+        lignes += _opt(n, 'Retour', f'Frontier_TraderHub{tag}')
+        _node(D, f'Frontier_Tprive{tag}', lignes)
 
     def pages(prefix, entries, back_to):
         npages = max(1, (len(entries) + HUB_PER_PAGE - 1) // HUB_PER_PAGE)
@@ -1079,15 +1137,18 @@ def regen(scenario_root: str | Path) -> dict:
     stock_new, stock_added = _merge_stock(traders_text, traders)
     _write(sc / 'TraderNPCConfig.ecf', stock_new)
     D = _build_dialogues(traders, catalog, LICENCE_PRICE, BUDGET_CYCLE,
-                         REAPRO_S, names=_load_names(root))
+                         REAPRO_S, names=_load_names(root),
+                         items_connus=set(item_names))
     if relic_ok:
         D += _build_dialogues(traders, catalog, LICENCE_PRICE,
                               BUDGET_CYCLE2, REAPRO_S, tag='2',
-                              names=_load_names(root))
+                              names=_load_names(root),
+                              items_connus=set(item_names))
         # T3 : meme arbre, budget de cycle sans limite pratique
         D += _build_dialogues(traders, catalog, LICENCE_PRICE,
                               BUDGET_CYCLE3, REAPRO_S, tag='3',
-                              names=_load_names(root))
+                              names=_load_names(root),
+                              items_connus=set(item_names))
         # etat container de vente : fonction C# avec les prix d'achat
         # (meilleur prix parmi les commerçants qui achètent l'item)
         item_ids = {m.group(2).split('#')[0].strip(): int(m.group(1))
@@ -1349,13 +1410,29 @@ def regen(scenario_root: str | Path) -> dict:
                      # police). Une page = 10 lignes, lisibles.
                      + ''.join(_facture_pages(tag))
                      )
-    # la section generee precedente (marqueur -> fin de fichier) est retiree
+    # la section generee precedente (marqueur -> fin de fichier) est retiree,
+    # MAIS les blocs que le generateur ne produit pas et qui vivent apres le
+    # marqueur sont CONSERVES : d'autres passes ajoutent leurs dialogues en
+    # fin de fichier (Phenix_Intro_Video, pose le 27/11). Vecu le 30/11 : une
+    # regeneration les a effaces (la cinematique d'accueil ne se lancait
+    # plus), sans un mot au log.
     dlg_prev = _read(sc / 'Dialogues.ecf').rstrip('\n')
+    gardes = []
     i = dlg_prev.find(MARKER)
     if i >= 0:
+        # `D` contient aussi des blocs en UNE chaine multi-lignes (aide,
+        # facture) : on releve TOUS les en-tetes du texte joint, pas les
+        # premiers elements de liste (sinon ces blocs passent pour etrangers
+        # et sont re-ajoutes a chaque regeneration).
+        produits = set(re.findall(r'^\{ \+Dialogue Name: (\S+)',
+                                  '\n'.join(D), re.M))
+        for m in dlg_prev[i:].split('{ +Dialogue Name: ')[1:]:
+            if m.splitlines()[0].strip() not in produits:
+                gardes.append('{ +Dialogue Name: ' + m.rstrip('\n'))
         dlg_prev = dlg_prev[:i].rstrip('\n')
     _write(sc / 'Dialogues.ecf',
-           dlg_prev + '\n\n' + MARKER + '\n' + '\n'.join(D) + '\n')
+           dlg_prev + '\n\n' + MARKER + '\n' + '\n'.join(D)
+           + ('\n\n' + '\n\n'.join(gardes) + '\n' if gardes else '\n'))
     n_nodes = sum(1 for l in D if l.startswith('{ +Dialogue Name:'))
     # guide de la console commerçante (option AIDE des hubs), meme principe
     # que l'aide atelier : SharedData = embarque au Workshop

@@ -1332,8 +1332,9 @@ par Eleon ; chaque affirmation a un precedent reel dans le corpus.
   declaree dans `playfield_static.yaml`). Sur nos playfields (aucune base
   fixe) la vague ne part pas. Pour un siege : `OnActivatePlayfieldOps` +
   `SpawnDrone: N; <EClass>; NearPlayer` (ou `AttackStructureNearPlayer`,
-  `AttackNamedPOI; <nom>`). Les 3 champs suffisent ; la forme longue ajoute
-  `; cible; faction;bool;bool`.
+  `AttackNamedPOI; <nom>`). Forme complete a 7 champs (28/11) : voir
+  « `SpawnDrone` : 7 champs » plus bas — sans faction explicite, le spawn
+  prend la faction par defaut.
 - **Chaine de chapitres** : sur le chapitre precedent,
   `ActivateChapterOnCompletion: pda_<jeton du suivant>` **et**
   `RewardedChapters: [meme jeton]` ; le suivant est
@@ -1378,6 +1379,190 @@ par Eleon ; chaque affirmation a un precedent reel dans le corpus.
   `scan_pda_chapter_keys` compare chaque cle de niveau chapitre au schema
   `core/pda/schema.py` : c'est l'autre facon de vider le PDA sans erreur
   visible cote joueur (une cle inconnue = fichier entier rejete).
+
+## PDA : op non cotee, minuterie, crepuscule, spawn (releve 28/11/2026)
+
+Releve en ecrivant le « front visible » (phase 3 du plan de retention,
+`tools/_frontier_front.py`), verifie contre le jeu lui-meme (client 1.20) :
+le test de chargement reel ci-dessous a ete execute avec le deserialiseur YAML
+embarque du jeu et ses types publics `Eleon.Pda`.
+
+### Test de chargement reel d'un PDA (preuve locale)
+- **PRINCIPE** : nos scans ne voient que ce qu'on leur apprend a voir (trois
+  « PDA vide » en trois jours : cle au niveau chapitre, cle au niveau tache,
+  op non cotee). Faire lire le fichier par le VRAI deserialiseur du jeu avec
+  les VRAIS types (`Eleon.Pda.PdaData`) donne la reponse du moteur avant de
+  lancer une partie.
+- **CE QUE ÇA DONNE** : `OK chapters=1101` sur le PDA de Frontier avec le
+  front ; sur le fichier d'avant correctif, `(Line: 38722, Col: 13):
+  Exception during deserialization ---> Failed to create an instance of type
+  'System.String'` — exactement le refus du jeu.
+- **MOYEN** : sans SDK .NET — `csc.exe` du Framework (C# 5) contre les DLL du
+  runtime .NET 8 et celles de `<jeu>/Client/Empyrion_Data/Managed`, execution
+  par `dotnet` avec un `*.runtimeconfig.json`. La recette complete (fichier
+  reponse, pieges) est dans la fiche cerveau
+  `pda-chargement-reel-yamldotnet`.
+- **LIMITE** : c'est le chargement qui est prouve, pas le comportement — une
+  op correctement lue peut ne rien faire en jeu.
+- Le **test de demarrage du dédié** (`core/dedi_boot_check.py`) ne couvre
+  PAS le PDA : sans joueur, son log s'arrête a « Server started listening »
+  et aucune ligne PDA n'y figure (constaté 28/11 sur 451 playfields). Il
+  prouve le reste (ECF, yaml, prefabs, secteurs), pas les missions.
+
+### Op de tache non cotee : TOUT le PDA rejete
+- **SYMPTOME** : au chargement, le log donne `YamlDotNet: Exception when
+  trying to deserialize from '.../PDA.yaml'` puis `No or incomplete PDA
+  data` — plus aucune mission (accueil, contrats, campagnes vanille). Vecu
+  28/11 sur le contrat de Livraison, present en dev ET en prod depuis le
+  28/11 midi : `- InventoryOp: IronIngot#-30#0#0`.
+- **CAUSE** : un item de liste nu `Op: valeur` se lit comme un MAPPING YAML,
+  pas comme une chaine — et le deserialiseur rejette le fichier entier. Le
+  corpus n'a jamais d'op nue (265 cotees entre apostrophes, 4 repliees en
+  `>-`). Nos parseurs yamllite relisent la ligne telle quelle : le round-trip
+  byte-identique masquait le defaut, et la validation PDA ne le voyait pas.
+- **CORRECTIF** : coter chaque op : `- 'InventoryOp: IronIngot#-30#0#0'`
+  (`tools/_frontier_pda.py` et `core/mission_arc.py` le font). Controle
+  **`scan_pda_ops_unquoted`** (`core/config_hygiene.py`, expose dans
+  `launch_check._check_hygiene`, severite *error*), test
+  `test_pda_op_left_unquoted_is_an_error`.
+
+### Minuterie : `WaitAction` oui, `SetTimer` non
+- `Check: WaitAction` + `Amount: N` attend N **secondes reelles** (pas de
+  temps de jeu) puis valide l'action. `AllowManualCompletion` reste possible.
+  C'est le support d'une annonce differee : 300 s valent une heure de jeu
+  avec le cycle de jour par defaut.
+- `Check: SetTimer` est **obsolete** dans un PDA YAML : le moteur logue
+  `PdaActionSetTimer(): obselete PDA action! Please remove!`. `SetTimer` /
+  `TimerRate` ne servent qu'aux scripts C# (`Eleon.PdaScript.TimerAction`).
+
+### Crepuscule et aube : `DayNightChange`
+- `ChapterActivation: - Check: DayNightChange` EXIGE un seul `Names:`, valant
+  `Sunrise` ou `Sunset` — sinon `Needs 'Sunrise' or 'Sunset' in 'Names'` a
+  chaque evaluation. Idiome vanilla : avec `RepeatConditions` et `Group:`.
+- `Playfields:` (nom AFFICHE du playfield, celui de `Sectors.yaml`) restreint
+  aussi l'ARMEMENT des `ChapterActivation` : le moteur n'arme les checks que
+  si la restriction du chapitre revient a `None`. Un chapitre limite a un
+  playfield ne peut donc pas s'activer depuis un autre.
+
+### `SpawnDrone` : 7 champs
+`SpawnDrone: <n>;<EClass>;<NearPlayer|AttackStructureNearPlayer|
+AttackNamedPOI>;<POI>;<faction>;<bool>;<bool>` — forme du corpus vanilla :
+`'SpawnDrone: 3; DroneSmallFast01Minigun; NearPlayer; dummy; Zirax;false;false'`
+- spawn a ~100 m du joueur (96 a 132 m, d'un cote au hasard) et 50 m
+  au-dessus ; `AttackNamedPOI` vise un POI par son NOM, `AttackStructureNearPlayer`
+  la structure du joueur la plus proche (sinon `No structure found`) ;
+- `dummy` = POI sans objet pour `NearPlayer` ; le 1er bool lance la recherche
+  d'une position valide quand il n'y a pas de cible, le 2e est transmis au
+  spawn (le corpus ecrit `false;false`) ;
+- sans faction explicite, le spawn prend la faction par defaut : toujours la
+  nommer (un nom de `Factions.ecf`).
+- Le `Names:` du `SubjectKilled` qui compte la vague = l'EClass spawnee.
+
+## FactionWarfare : attaques de base (relevé 28/11/2026)
+
+Vérifié contre le jeu lui-même (client 1.20) et la doc officielle en tête de
+`FactionWarfare.ecf` (297 lignes de commentaires).
+
+- Les « raids » sont le système **Base Attack** : une `FactionSettings` par
+  faction (`BaseAttack_TimeBetweenAttacks`, `BaseAttack_ScenarioPrice`,
+  `BaseAttack_TargetBaseSuitability` : `MinimalBaseStrength` 20,
+  `MaxOwnerReputation` 12001), des `Unit` (`Category` unique dans tout le
+  document, `CommandPointsLvl1` + `CommandPointsPerLevel`) et des `Scenario`
+  (`IsInGroups`, `MaxPriceMultiplier`, `UnitN { Category, OptimalCount,
+  MinCount, MaxLevel }`).
+- La vague est choisie au **prix** : courbe du niveau de playfield
+  (`PlayfieldLevelOverride: [min,max]` du `playfield_dynamic.yaml`, sinon
+  calcul du moteur — ≈ 1 pour la plupart des planètes) + `TargetBaseStrengthToPriceMultiplier`
+  × force de la base. Les quatre vagues d'une faction (1, 2, 5 puis 18 unités
+  chez Zirax : 16-48, 15-60, 45-125, 141-873 points) font naturellement
+  trois étapes.
+- Fréquence en **heures de jeu**, valeurs ajoutées : 30 → 10 selon le niveau
+  du playfield, plus 10 → 50 selon la réputation du propriétaire.
+- Annonce native à l'écran (`igmBaseUnderAttack`) : rien à ajouter côté PDA.
+- **Compter les pertes d'un raid côté PDA (`SubjectKilled`)** : les
+  scénarios citent des **catégories** (`DroneMinigunEpsilon`,
+  `DroneRocketRados`, `TroopTransportSerdu`…), mais toutes résolvent vers un
+  petit jeu de **classes communes** — ce sont elles qu'il faut mettre dans
+  `Names:` (vérifié en jeu 29/11 : une liste de classes jamais spawnées ne
+  comptait que les transports) :
+
+  | Ce qui apparaît | Classe EClass réelle |
+  |---|---|
+  | Drones minigun / rocket | `DroneBaseAttackMinigun` / `DroneBaseAttackRocket` |
+  | Drones lourds | `DroneBaseAttackHeavyMinigun` / `DroneBaseAttackHeavyRocket` |
+  | Bombardiers | `DroneBomberAttackBase` |
+  | Transports de troupes | `DroneTroopsTransportBaseAttack` / `…BaseAttackSmall` |
+  | Soldats débarqués (toutes factions) | `ZiraxMinigunBaseAttack` / `ZiraxShotgunBaseAttack` |
+
+  Tableau complet catégories → classes : fiche cerveau
+  `factionwarfare-raids-trois-etages`.
+- `BAIConfig.ecf` ne contient aucun réglage d'attaque (préchargement des
+  arbres IA). Côté PDA : aucun événement au début d'un raid, mais
+  `Check: WaveDestroyed` se complète à la fin de toute vague.
+- `core/conflict_warfare.py::_ensure_playfield_level` ne fait que réécrire
+  une clé `PlayfieldLevelOverride` existante : sans la clé, la passe ne
+  fixe aucun niveau.
+
+## PDA : une clé absente de PDA.csv s'affiche BRUTE, sans erreur
+
+- **SYMPTÔME** : la liste du PDA montre `pda_Frontier_Log1` au lieu du texte,
+  et le panneau de droite garde l'en-tête vide. Aucune ligne au log : le
+  fichier se charge parfaitement.
+- **CAUSE** : le moteur résout chaque jeton de `PDA.yaml` (titre, description,
+  messages) dans `PDA.csv`. Jeton absent = la clé est affichée telle quelle.
+  Vécu 28/11 : les 6 datalogs, le titre du chapitre journal et celui du
+  chapitre vidéo n'avaient jamais été écrits — les générer dans le YAML ne
+  suffit pas.
+- **CORRECTIF** : écrire la ligne CSV en même temps que le chapitre, pour
+  **chaque** clé (titre de chapitre, `_T` de tâche, `_A` d'action, `_D` et
+  `_AD` de description, `_OK` de message). Contrôle dans
+  `tools/_frontier_pda.py` : après écriture, toute valeur `pda_Front…` citée
+  par nos chapitres doit exister dans le CSV, sinon l'écriture est refusée
+  (test `test_toute_cle_citee_existe_dans_le_csv`).
+- **Piège annexe** : un nom de GROUPE (`Group: pda_Front_Groupe`) est aussi
+  une clé de texte — sans ligne CSV, l'en-tête du groupe affiche la clé.
+
+## `PoiDiscovered` compare au GroupName du POI, pas au DisplayName
+
+- **SYMPTÔME** : un chapitre dont l'activation est
+  `Check: PoiDiscovered` / `Names: [<nom affiché du POI>]` ne se déclenche
+  jamais, sans un mot au log.
+- **CAUSE** : le moteur compare le `Names:` au champ `valuesSet` du POI, et
+  `valuesSet` reçoit le **`Header.GroupName` du prefab** (`ContextConverter`,
+  `ConfigService`, `ConfigLoaderConnectionToken`) — jamais le `DisplayName`
+  déclaré dans le playfield, jamais le `Name: [<prefab>]`. Le corpus du jeu
+  ne cite d'ailleurs que des `GroupName:` (`TOTFontA`,
+  `ProgenitorArtifacts`, `TemperateStarterTribalTower`…). Vécu 28/11 sur le
+  journal de Vigie-1 : station déclarée `Name: [BAO_ARCCryoDataStation]` +
+  `DisplayName: Vigie-1`, prefab de groupe `BAOARC` — « Vigie-1 » ne pouvait
+  pas correspondre.
+- **CORRECTIF** : lister **tous** les identifiants possibles dans `Names:`
+  (le champ est un OU : DisplayName, GroupName du prefab, nom du prefab), et
+  ajouter un **filet déterministe** — ici `PlayfieldEntered` sur l'orbite où
+  la station est posée. Un déclencheur de découverte ne doit jamais être le
+  seul chemin vers un contenu.
+- **Pour connaître le GroupName d'un prefab** : en-tête `.epb`
+  (`core/epb_blueprint.read_meta_info(...)["group"]`).
+
+## Réputation : échelle et verrouillage de chapitre (relevé 28/11/2026)
+
+- **Échelle officielle**, donnée en tête de `DefReputation.ecf` :
+  Hostile 0-6 000 · Inamical 6 001-12 000 · Neutre 12 001-18 000 · Amical
+  18 001-24 000 · Honoré 24 001-30 000. Le joueur **démarre à 20 000** avec
+  l'UCH (`Reputation Name: "Human:1"`), 17 500 avec Talon, 16 000 avec
+  Trader : un palier ≤ 20 000 ne verrouille donc rien.
+- **Verrouiller un chapitre par la réputation** (idiome RE2) :
+  `Activatable: ByReputation` **et** `Visibility: ByReputation` +
+  `Faction: <nom de Factions.ecf>` + `ReputationLevel: <seuil>`. Sous le
+  seuil, le chapitre n'est ni listé ni prenable. Les valeurs du corpus sont
+  toujours des frontières de bande (2 000, 6 001, 12 001, 12 500, 18 001).
+- **Lire la réputation dans un dialogue** : `GetReputationToLocalPlayer(index)`
+  et `AddReputationToLocalPlayer(index, points)` — l'argument est un INDEX
+  dans la liste des factions du joueur (`API_GetAllNPCFactionsAsString()`
+  pour la parcourir), pas un nom : contrairement au PDA, un dialogue doit
+  résoudre l'index avant d'écrire une condition.
+- Les récompenses de chapitre savent rendre de la réputation
+  (`Type: Reputation` + `Faction:` + `Count:`) sans passer par un dialogue.
 
 ## Templates (`Templates.ecf`) : clés, défauts et lecture (relevé 25/11/2026)
 
@@ -1503,3 +1688,66 @@ navigateur intégré d'Eleon pendant le chargement PDA).
 
 Contrôle : `tests/test_launch_check.py::test_template_without_crafttime_or_with_negative_input_is_error`
 (cas sain + cas fautif) ; le corpus actuel ne déclenche aucun des deux.
+
+## PDA : vagues au sol, chaîne sans démarrage, portée warp, instances (relevé 29/11/2026)
+
+### `SpawnEnemy` : 4 champs
+`SpawnEnemy: <n>;<EClass>;<distance m>;<faction>` dans
+`OnActivatePlayfieldOps` — forme du corpus vanilla (9 usages, toujours avec
+un `SubjectKilled` sur les mêmes classes dans la tâche) :
+`'SpawnEnemy: 2; AssaultCyborgDamaged; 50; Warlord'`.
+- soldat ou créature AU SOL, à la distance donnée du joueur (corpus : 20 à
+  70 m) ; une ligne par classe ;
+- la classe donne l'allure, les PV et l'arme ; le 4e champ impose la
+  FACTION (un nom de `Factions.ecf`) — un `SoldierHumanMale*` en faction
+  `Pirates` est un pirate ;
+- le `Names:` du `SubjectKilled` qui compte la vague = les EClass spawnées ;
+- lancer le DOUBLE de ce qu'il faut abattre : des tiers (tourelles, PNJ,
+  vaisseaux) en tuent une partie et la tâche ne compte que les kills du
+  joueur (vécu 29/11 sur une contre-offensive).
+
+### `RewardedChapters` seul : déblocage SANS démarrage
+`RewardedChapters` (niveau chapitre) rend un chapitre `WhenRewarded` visible
+et prenable. Corpus vanilla : 213 usages, dont 2 seulement accompagnés de
+`ActivateChapterOnCompletion` — sans cette dernière clé le chapitre suivant
+n'est PAS démarré : le joueur l'active quand il veut. Le premier d'une telle
+chaîne doit être `Always`/`Always` (personne ne le débloque).
+Controle : `tests/test_frontier_endgame.py::test_offensive_finale_chaine_manuelle`.
+
+### Portée warp : propriétés du BLOC
+`WarpDrive` (Id 720, MS) : `RangeAU: 24` (à l'intérieur d'un système),
+`RangeLY: 30` (d'un système à l'autre), `CostPerAU: 2`, `CostPerLY: 1`,
+`ItemPerAU: PentaxidCrystal`, `RangeKM: 20000` (micro-warp).
+`WarpDriveSV` (Id 1435) : `RangeAU: 15`, `RangeLY: 0` (pas d'interstellaire).
+`TeleporterBA` : `RangeLY: 0` (« 0 = secteur courant seulement ») ;
+`TeleporterBAEpic` : `RangeLY: 300`. Aucun plafond global trouvé dans
+`gameoptions.yaml`, `GlobalDefsConfig.ecf`, `GalaxyConfig.ecf` : un système
+placé à plus de `RangeLY` unités de tout système joignable est hors de
+portée des moteurs standard.
+
+### Instance : un système caché hors galaxie + un bloc `Instance`
+Modèle du jeu de base (coupe Hekaton) : un système à part,
+```yaml
+  - Name: ArkenianRacing
+    StarClass: ArkenianRepublic
+    HideFromMap: true
+    HideFromSearch: true
+    Coordinates: [0, 1000, 0] # INSTANCE SYSTEM - Far outside of the galaxy
+```
+dont le playfield d'instance porte :
+```yaml
+Instance:
+     Time: 5           # minutes avant expulsion
+     MaxPlayers: 4
+     PortalOpen: 180   # secondes
+     Cooldown: 1
+     EnterWithEmptyInventory: True
+     AllowBlueprints: True
+```
+- l'entrée se fait par un POI téléporteur (bloc `Portal`, Id 1373,
+  `AllowedInBlueprint: false`) : le nom affiché du playfield dans
+  `Sectors.yaml` est celui qu'utilise le POI ;
+- côté PDA, l'entrée se détecte par `ChapterActivation: PlayfieldEntered`
+  avec ce nom (`IceTrack`) ;
+- en dialogue, `TeleportThroughJumpgate('Device@Structure:Playfield@System')`
+  téléporte le joueur AVEC son vaisseau (exige d'être à bord).

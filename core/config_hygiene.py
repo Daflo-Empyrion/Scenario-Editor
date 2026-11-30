@@ -1259,6 +1259,52 @@ def scan_pda_task_keys(scenario: Path) -> list:
     return out
 
 
+# Cles de tache portant une liste d'ops (`OpName: parametres`).
+_PDA_OPS_KEYS = ("OnActivatePlayerOps", "OnActivatePlayfieldOps",
+                 "OnActivateUIOps", "OnDeactivatePlayerOps",
+                 "OnDeactivatePlayfieldOps", "OnDeactivateUIOps",
+                 "OnCompletePlayerOps", "OnCompletePlayfieldOps",
+                 "OnCompleteUIOps", "OnCompletePdaDataOps")
+
+
+def scan_pda_ops_unquoted(scenario: Path) -> list:
+    """[(fichier, ligne, texte)] des items d'ops PDA laisses NUS alors qu'ils
+    contiennent `: ` (`- InventoryOp: X`).
+
+    Vecu 28/11 (contrat de Livraison) : un item nu `Op: valeur` se lit comme
+    un MAPPING YAML, pas comme une chaine — le YamlDotNet du jeu leve une
+    YamlException (« Exception during deserialization ») et rejette TOUT le
+    fichier : PDA vide, plus aucune mission. Prouve contre le jeu lui-meme
+    (client 1.20) : cochee (`'...'`), repliee (`>-`) ou sans espace apres le
+    deux-points passent ; nue echoue. Le corpus n'a jamais d'op nue (265
+    cochees, 4 repliees). Nos parseurs yamllite, eux, relisent la ligne telle
+    quelle : le round-trip byte-identique masquait le defaut.
+    """
+    root = Path(scenario)
+    pda = root / "Extras" / "PDA" / "PDA.yaml"
+    if not pda.is_file():
+        return []
+    out = []
+    indent_ops = 0
+    motif_cle = re.compile("(?:" + "|".join(_PDA_OPS_KEYS) + "):")
+    for i, ligne in enumerate(read_text_raw(pda)[0].splitlines(), 1):
+        strip = ligne.strip()
+        indent = len(ligne) - len(ligne.lstrip())
+        if indent_ops and indent <= indent_ops:      # fin de la liste d'ops
+            indent_ops = 0
+        if motif_cle.fullmatch(strip):
+            indent_ops = indent
+            continue
+        if not indent_ops or not strip.startswith("- "):
+            continue
+        item = strip[2:].strip()
+        if not item or item[0] in "'\"[]>|":         # cochée, repliée, liste
+            continue
+        if ": " in item or item.endswith(":"):
+            out.append((str(pda.relative_to(root)), i, item))
+    return out
+
+
 def scan_sectors_header(scenario: Path) -> list:
     """[(fichier, 0, "SolarSystems")] si le `Sectors.yaml` n'a plus son
     en-tete. Le jeu ne parse alors plus la galaxie et refuse de lancer :
@@ -1887,3 +1933,4 @@ def scan_decon_cycles(scenario: Path) -> list:
     for n in list(graphe):
         dfs(n, [])
     return [(c,) for c in cycles]
+

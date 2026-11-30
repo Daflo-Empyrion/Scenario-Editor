@@ -351,3 +351,36 @@ def test_consoles_techtree_valide(scenario):
         bloc = re.search(r'\{ \+Block Id: \d+, Name: ' + nom +
                          r'\n(.*?)(?=\n\{ |\Z)', blocks, re.S).group(1)
         assert 'TechTreeNames: "Frontier"' in bloc, nom
+
+
+def test_marchand_prive_verrouille_par_reputation():
+    """PHASE 4 du plan de retention : un palier de reputation doit OUVRIR un
+    achat, pas seulement payer mieux. Le marchand prive n'apparait qu'a
+    24 001 de reputation UCH (frontiere « Honore »), ses articles se paient
+    sec (pas de stock, pas de pages de quantite) et l'achat verifie le
+    credit avant de debiter. Arbre construit directement : le regen complet
+    depend d'un catalogue de scenario que la fixture ne porte pas."""
+    from core.console_traders import PRIVE, PRIVE_REP, _build_dialogues
+
+    item0, qte0, prix0 = PRIVE[0]
+    # le catalogue est indexe par SLUG du marchand
+    cat = {'Marchand_X': {'buy': [(item0, None, 1, 1)], 'sell': []}}
+    dlg = "\n".join(_build_dialogues(
+        ['Marchand X'], cat, 1000, 5000, 3600, items_connus={item0}))
+    assert re.search(r'OptionIf_\d+: "GetReputation\(Faction\.UCH\) >= '
+                     rf'{PRIVE_REP}"', dlg)
+    assert 'Marchand privé UCH (Honoré)' in dlg
+    assert f"it = '{item0}'; nb = {qte0}; px = {prix0};" in dlg
+    assert 'Frontier_Prive(1)' in dlg
+    assert 'Player.Credit < px' in dlg and 'Player.Credit -= px' in dlg
+    assert 'AddItem(it, nb)' in dlg
+    # catalogue sans nos objets : aucune option muette
+    vide = "\n".join(_build_dialogues(
+        ['Marchand X'], {'Marchand_X': {'buy': [], 'sell': []}}, 1000, 5000, 3600,
+        items_connus=set()))
+    assert 'Marchand privé' not in vide and 'Frontier_Tprive' not in vide
+    # numerotation CONTIGUE par noeud (le moteur s'arrete au 1er trou) :
+    # le hub porte 1..n sans manquant, marchand prive compris
+    hub = dlg.split('{ +Dialogue Name: Frontier_TraderHub\n', 1)[1].split('}', 1)[0]
+    nums = [int(n) for n in re.findall(r'^  Option_(\d+):', hub, re.M)]
+    assert nums == list(range(1, len(nums) + 1)), nums

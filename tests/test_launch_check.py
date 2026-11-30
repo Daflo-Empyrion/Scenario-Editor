@@ -400,6 +400,28 @@ def test_dedi_boot_helpers(tmp_path):
     assert any("did not find expected key" in i for i in issues)
 
 
+def test_dedi_running_garde_fou_survit_aux_accents_systeme(monkeypatch):
+    """tasklist parle la page de code du systeme : sur un Windows FR en
+    utf-8 strict, le thread de lecture echouait, stdout revenait a None et
+    is_dedi_running() repondait TOUJOURS False — le garde-fou « un dedi
+    tourne deja » etait inoperant (vecu 28/11)."""
+    import subprocess
+    import sys
+    from core import dedi_boot_check as mod
+
+    vrai_run = subprocess.run
+
+    def run_comme_tasklist(cmd, **kw):
+        if cmd[0] == "tasklist":
+            cmd = [sys.executable, "-c",
+                   "import sys; sys.stdout.buffer.write("
+                   "b'Information\\xff EmpyrionDedicated.exe\\n')"]
+        return vrai_run(cmd, **kw)
+
+    monkeypatch.setattr(mod.subprocess, "run", run_comme_tasklist)
+    assert mod.is_dedi_running() is True
+
+
 def test_dedi_boot_helper_checks_the_loaded_scenario(tmp_path):
     # vecu 22/10 : scenario introuvable -> le jeu GENERe un Sectors.yaml par
     # defaut (43 playfields), demarre, et le bilan disait « pret »
@@ -1655,6 +1677,40 @@ def test_pda_chapter_key_at_task_level_is_an_error(tmp_path):
         (13, "Description")]
     from core.launch_check import _check_hygiene
     issues = [i for i in _check_hygiene(root) if "TaskData" in i.message]
+    assert len(issues) == 1 and issues[0].severity == "error"
+
+
+def test_pda_op_left_unquoted_is_an_error(tmp_path):
+    """Vecu 28/11 (contrat de Livraison) : un item d'op nu `InventoryOp: X`
+    se lit comme un MAPPING YAML — le YamlDotNet du jeu rejette TOUT le PDA
+    (prouve contre le jeu lui-meme, client 1.20 : cochee, repliee ou sans
+    espace apres
+    le deux-points passent). Les trois formes valides ne doivent pas etre
+    signalees."""
+    from core.config_hygiene import scan_pda_ops_unquoted
+    root = _build_scenario(tmp_path)
+    pda = root / "Extras" / "PDA"
+    pda.mkdir(parents=True)
+    (pda / "PDA.yaml").write_text(
+        "Chapters:\n"
+        "  - ChapterTitle: Chap1\n"
+        "    Tasks:\n"
+        "      - TaskTitle: T1\n"
+        "        OnCompletePlayerOps:\n"
+        "          - InventoryOp: IronIngot#-30#0#0\n"
+        "        OnCompletePlayfieldOps:\n"
+        "          - 'SpawnDrone: 3; DroneSmallFast01Minigun; NearPlayer'\n"
+        "          - >-\n"
+        "            SpawnDrone: 1; DroneSmallFast01Minigun; NearPlayer\n"
+        "          - SpawnDrone:2;DroneSmallFast01Minigun;NearPlayer\n"
+        "      - TaskTitle: T2\n"
+        "        Actions:\n"
+        "          - ActionTitle: A1\n"
+        "            Check: WaitAction\n", encoding="utf-8")
+    assert [(c[1], c[2]) for c in scan_pda_ops_unquoted(root)] == [
+        (6, "InventoryOp: IronIngot#-30#0#0")]
+    from core.launch_check import _check_hygiene
+    issues = [i for i in _check_hygiene(root) if "non cotee" in i.message]
     assert len(issues) == 1 and issues[0].severity == "error"
 
 

@@ -1347,6 +1347,23 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
             fix="relancer `tools/conflict_passes.py --apply` (passe "
                 "frontline_dialogues) ou corriger le nom du bloc"))
 
+    # Op de tache PDA laissee NUE (`- InventoryOp: X`) : l'item se lit comme un
+    # mapping YAML, le YamlDotNet du jeu rejette TOUT le fichier (vecu 28/11 :
+    # contrat de Livraison — prouve contre le jeu lui-meme, client 1.20).
+    from core.config_hygiene import scan_pda_ops_unquoted
+    pda_ops = scan_pda_ops_unquoted(root)
+    if pda_ops:
+        issues.append(LaunchIssue(
+            check="hygiene", path=pda_ops[0][0], line=pda_ops[0][1],
+            severity="error",
+            message=f"{len(pda_ops)} op(s) PDA non cotee(s) "
+                    f"({', '.join(sorted({o[2].split(':')[0] for o in pda_ops}))}) : "
+                    f"un item `Op: valeur` nu est un mapping YAML — YamlDotNet "
+                    f"rejette TOUT le fichier — « No or incomplete PDA data », "
+                    f"PDA vide, plus aucune mission",
+            fix="coter chaque op : `- 'Op: valeur'` (ou la replier en `>-`), "
+                "puis relancer `tools/prelaunch_check.py`"))
+
     # Deux playfields SPATIAUX dans un meme secteur : jamais dans le corpus
     # vanille (0 sur 360). Le second fait creer au moteur un POI sans donnees
     # de playfield -> NRE a la creation de partie, systematique (vecu 13/11).

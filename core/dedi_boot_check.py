@@ -134,10 +134,13 @@ def check_loaded_scenario(result: DediBootResult, text: str,
 
 def is_dedi_running() -> bool:
     """Le dedi (ou un playfield server) tourne-t-il deja ?"""
+    # errors='replace' : tasklist parle la page de code du systeme (accents
+    # FR). En utf-8 strict le thread de lecture echoue, stdout revient a None
+    # et le garde-fou repondait TOUJOURS False (vecu 28/11).
     try:
         out = subprocess.run(
             ["tasklist", "/FI", "IMAGENAME eq EmpyrionDedicated.exe"],
-            capture_output=True, text=True, timeout=15,
+            capture_output=True, text=True, errors="replace", timeout=15,
             creationflags=_CREATE_NO_WINDOW, check=False)
         return "EmpyrionDedicated.exe" in (out.stdout or "")
     except (OSError, subprocess.TimeoutExpired):
@@ -169,8 +172,10 @@ def build_test_yaml(scenario_name: str, telnet: bool = False) -> str:
 
 
 def _kill_tree(pid: int) -> None:
+    # errors='replace' : meme piege que is_dedi_running (traceback du thread
+    # de lecture a chaque taskkill).
     subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
-                   capture_output=True, timeout=30,
+                   capture_output=True, errors="replace", timeout=30,
                    creationflags=_CREATE_NO_WINDOW, check=False)
 
 

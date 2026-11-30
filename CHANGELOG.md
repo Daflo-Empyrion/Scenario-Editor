@@ -8,6 +8,95 @@ Depuis la **2.6.0**, l'entree du CHANGELOG est la source des notes de
 release : le pipeline l'extrait (`tools/changelog_excerpt.py`) pour remplir le
 titre et le corps du brouillon GitHub. Ecrire l'entree AVANT de taguer.
 
+## [2.8.1] — 2026-11-30
+
+*Un piège « PDA vide » de plus couvert, un marchand privé et des consoles qui ne perdent plus de dialogues*
+
+### Pre-launch
+
+- **`scan_pda_ops_unquoted` (pre-launch, error)** : une op de tâche PDA
+  écrite **non cotée** (`- InventoryOp: X` au lieu de `- 'InventoryOp: X'`)
+  se lit comme un mapping YAML — le jeu rejette alors TOUT le fichier
+  (« No or incomplete PDA data », plus aucune mission). Vérifié avec le
+  désérialiseur embarqué du jeu ; le corpus ne contient que des ops cotées
+  (265) ou repliées (4).
+
+### Test de chargement
+
+- **Garde-fou « un dédié tourne déjà » réparé** : sur un Windows dont la
+  page de code n'est pas de l'UTF-8 (Windows français), la sortie de
+  `tasklist` faisait échouer le thread de lecture et `is_dedi_running()`
+  répondait toujours « non » — le test pouvait lancer un second dédié.
+  Corrigé (`errors="replace"`, idem pour l'arrêt du processus) + test.
+
+### Outils de scénario
+
+- **Injecteur « front visible »** (`tools/_frontier_front.py`) : groupe de
+  chapitres PDA par playfield — prise d'un secteur (tâche de voyage, guide,
+  noyau, contre-offensive) et offensive à déclenchement **manuel**
+  (annonce radio, puis vague après un délai). Refuse d'écrire si une cible
+  manque du scénario. Faits moteur nouveaux dans `docs/limites_moteur.md`
+  (`WaitAction` minuterie, `SetTimer` obsolète, `DayNightChange`,
+  `SpawnDrone` à 7 champs, test de chargement réel d'un PDA).
+- **Injecteur « donjons, événements rares, offensive finale »**
+  (`tools/_frontier_endgame.py`, 13 tests) : trois familles de chapitres
+  PDA réutilisant les primitives du front — expéditions à vagues (une tâche
+  par vague : apparition des ennemis à l'activation, compteur de kills),
+  alertes radio à reprise différée, et chaîne de chapitres à déblocage
+  **sans auto-démarrage** (`RewardedChapters`). Refuse d'écrire si un
+  playfield est absent de `Sectors.yaml` (ou rattaché à un autre dossier),
+  si un POI manque de son playfield, si une classe, un objet ou une faction
+  manque de la configuration. Faits moteur ajoutés dans
+  `docs/limites_moteur.md` : `SpawnEnemy` à 4 champs, `RewardedChapters`
+  seul, portée warp (`RangeAU` / `RangeLY`), modèle d'instance du jeu.
+- **Masquage de chapitres FAQ hérités** : l'injecteur d'accueil passe à
+  `Visibility: Never` les chapitres FAQ listés dans `VERRUES` (vieux
+  chapitres de test restés visibles) — masqués, jamais supprimés : un
+  chapitre de mission portant le même titre reste intact.
+- **Contrats à paliers de réputation** : l'injecteur d'accueil produit 15
+  contrats supplémentaires conditionnés par `Activatable`/`Visibility:
+  ByReputation` (+ `Faction`, `ReputationLevel`) — le pendant PDA des
+  paliers. Il refuse désormais d'écrire si un playfield visé par une
+  expédition est absent de `Sectors.yaml` (une cible manquante ne se valide
+  jamais, sans un mot au log).
+- **Régénération des consoles commerçantes : plus de perte de dialogues.**
+  La régénération réécrivait `Dialogues.ecf` à partir de son marqueur et
+  supprimait donc tout dialogue ajouté après lui par une autre passe (la
+  cinématique d'accueil `Phenix_Intro_Video`, posée plus tard, a disparu au
+  premier passage). Les blocs que le générateur ne produit pas sont
+  désormais conservés, et deux régénérations consécutives sont identiques
+  au md5. Test : `test_regen_idempotent`.
+- **Marchand privé UCH dans la console commerçante** : une option du menu,
+  verrouillée par `GetReputation(Faction.UCH) >= 24001`, ouvre cinq articles
+  hors catalogue (munitions T2, charges de plasma, armure lourde, kit
+  d'upgrade épique du détecteur CV, foreuse épique) à prix élevé, achat sec
+  avec contrôle du crédit. Réglage : `PRIVE` / `PRIVE_REP` dans
+  `core/console_traders.py`.
+- **Injecteur PDA : contrôle de complétude des textes**. Toute clé
+  `pda_…` citée par les chapitres générés doit exister dans `PDA.csv` :
+  sinon le jeu affiche la clé brute, sans la moindre erreur au log (vécu).
+  L'écriture est refusée et la liste des clés manquantes est donnée. Les
+  contrats sont en outre rangés dans un groupe titré.
+- **Réorganisation du PDA du scénario (demande utilisateur)** : groupe
+  « Mission Frontier » (accueil + journal) à la place du groupe sans nom ;
+  journal activé à la descente du pod (`PlayfieldEntered` sur le playfield
+  de départ + `BiomeChanged` pour les sauvegardes existantes) ; accueil au
+  niveau 2 uniquement ; contrats et front en activation **manuelle** (la
+  chaîne automatique des contrats et les chapitres d'état du front sont
+  supprimés — un chapitre titré par un état volatile mentait après
+  reprise).
+- **Leçon moteur** (dans `docs/limites_moteur.md`) : un chapitre portant un
+  `ChapterActivation` verrouille son activation manuelle tant que le
+  déclencheur n'a pas tiré, et `PlayfieldEntered` ne repart pas pour le
+  playfield dans lequel on charge — traité par un second déclencheur qui
+  repart sur place.
+- **Injecteur PDA : contrats en campagne guidée**. Les contrats s'enchaînent
+  dans un ordre fixe (`ORDRE_CONTRATS`) : un seul est visible à la fois, le
+  premier démarre seul (`ChapterActivation`) et chaque contrat terminé
+  débloque **et** démarre le suivant (`RewardedChapters` +
+  `ActivateChapterOnCompletion`). Délai de reprise réglable (45 min de jeu
+  par défaut). Le constructeur dupliqué du contrat de chasse est supprimé.
+
 ## [2.8.0] — 2026-11-28
 
 *Validation PDA et pre-launch renforcées*

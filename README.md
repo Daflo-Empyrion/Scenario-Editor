@@ -26,6 +26,21 @@ systeme de securite qui preserve tes scenarios d'origine.
 Documentation complete : `wiki_app_fr.md` (ou `wiki_app_en.md`), consultables
 aussi depuis le menu Aide de l'application.
 
+> **Nouveautes 2.8.1 (a paraitre) — un piege « PDA vide » de plus couvert** :
+> une op de tache PDA non cotee (`- InventoryOp: X` au lieu de
+> `- 'InventoryOp: X'`) est desormais une **erreur** du controle
+> pre-lancement — le jeu rejette alors tout le fichier PDA. Le test de
+> chargement detecte de nouveau un dedie deja en cours (Windows non
+> anglais). S'ajoutent un injecteur de chapitres « front visible », un
+> generateur de contrats a paliers de reputation (`ByReputation`) et un
+> injecteur « donjons, evenements rares, offensive finale » (vagues a
+> l'activation d'une tache, chaine de chapitres a deblocage sans
+> auto-demarrage) — missions du front et contrats en activation manuelle,
+> ordre du PDA reorganise (journal a la descente, accueil au niveau 2).
+> La regeneration des consoles commercantes conserve desormais les dialogues
+> ecrits par d'autres passes, et un **marchand prive** verrouille par la
+> reputation UCH ouvre des achats hors catalogue.
+
 > **Nouveautes 2.8.0 — validation PDA et pre-launch renforcees** :
 > `ItemsCrafted` valide ses champs (machines dans Names, item dans Types),
 > les activations de chapitre sans cible sont signalees, et une cle PDA
@@ -357,6 +372,20 @@ its own), and a safety system that preserves your original scenarios.
 
 Full documentation: `wiki_app_en.md` (or `wiki_app_fr.md`), also available
 from the application's Help menu.
+
+> **What's new in 2.8.1 (upcoming) — one more "empty PDA" trap covered**:
+> an unquoted PDA task op (`- InventoryOp: X` instead of
+> `- 'InventoryOp: X'`) is now a pre-launch **error** — the game rejects the
+> whole PDA file. The load test now detects an already running dedicated
+> server again (non-English Windows). Plus a "visible front" chapter
+> injector, a reputation-tier contract generator (`ByReputation`-gated
+> chapters) and a "dungeons, rare events, final offensive" injector (waves
+> spawned on task activation, chapter chains unlocked without auto-start)
+> — front missions and contracts are now manually activated, with the
+> PDA order reorganized (journal at pod descent, welcome at level 2).
+> Trader-console regeneration now keeps dialogues written by other passes,
+> and a private merchant gated by UCH reputation unlocks off-catalogue
+> purchases.
 
 > **What's new in 2.8.0 — stronger PDA validation and pre-launch checks**:
 > `ItemsCrafted` validates its fields (crafting machines in Names, crafted
