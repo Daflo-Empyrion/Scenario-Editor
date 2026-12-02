@@ -118,8 +118,8 @@ def test_apply_ajoute_le_chapitre_et_les_cles(monkeypatch, scenario):
     assert _run(monkeypatch, scenario, apply=True) == 0
     chapters = _chapters(scenario)
     # fixture + Wakeup + Journal + Video + 5 contrats + 15 paliers (PHASE 4)
-    assert len(chapters) == 9 + len(fp.contrats_paliers())
-    assert chapters[-1].value == fp.contrats_paliers()[-1]["key"]
+    assert len(chapters) == 9 + len(fp.contrats_paliers()) + len(fp.contrats_reputation())
+    assert chapters[-1].value == fp.contrats_reputation()[-1]["key"]
 
     csv_doc = parse_csv_text(
         (scenario / "Extras" / "PDA" / "PDA.csv").read_text("utf-8"))
@@ -128,8 +128,9 @@ def test_apply_ajoute_le_chapitre_et_les_cles(monkeypatch, scenario):
                         + fp.CONTRAT_TEXTES_EXTRA):
         assert tok in keys
         row = next(r for r in csv_doc.rows if r[0] == tok)
-        assert row[csv_doc.header.index("English")] == en
-        assert row[csv_doc.header.index("Français")] == fr
+        # le CSV porte `\n` litteral (render_csv), que le jeu traduit en saut
+        assert row[csv_doc.header.index("English")] == en.replace("\n", "\\n")
+        assert row[csv_doc.header.index("Français")] == fr.replace("\n", "\\n")
 
 
 def test_apply_est_idempotent(monkeypatch, scenario):
@@ -137,7 +138,7 @@ def test_apply_est_idempotent(monkeypatch, scenario):
     apres = (scenario / "Extras" / "PDA" / "PDA.yaml").read_text("utf-8")
     assert _run(monkeypatch, scenario, apply=True) == 0
     assert (scenario / "Extras" / "PDA" / "PDA.yaml").read_text("utf-8") == apres
-    assert len(_chapters(scenario)) == 9 + len(fp.contrats_paliers())
+    assert len(_chapters(scenario)) == 9 + len(fp.contrats_paliers()) + len(fp.contrats_reputation())
 
 
 def test_le_chapitre_genere_passe_le_controle_hygiene(monkeypatch, scenario):
@@ -238,10 +239,11 @@ def test_le_reste_du_fichier_est_intact(monkeypatch, scenario):
     texte = (scenario / "Extras" / "PDA" / "PDA.yaml").read_text("utf-8")
     assert texte.startswith(PDA_YAML.rstrip("\n"))
     # Chaque chapitre doit avoir une tache ET une action (garde-fou A2/PDA).
-    assert texte.count("- ChapterTitle:") == 9 + len(fp.contrats_paliers())
+    assert texte.count("- ChapterTitle:") == 9 + len(fp.contrats_paliers()) + len(fp.contrats_reputation())
     assert texte.count("- TaskTitle:") == (1 + len(fp.TACHES) + len(fp.DATALOGS)
                                           + 1 + len(fp.CONTRATS)
-                                          + len(fp.contrats_paliers()))
+                                          + len(fp.contrats_paliers())
+                                          + len(fp.contrats_reputation()))
     assert "Check: NearPoi" in texte
     # les checks de proximite DOIVENT porter leur rayon, sinon rien ne se
     # valide quand le joueur arrive (vecu 26/11 en jeu)

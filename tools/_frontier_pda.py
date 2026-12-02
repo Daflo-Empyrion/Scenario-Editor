@@ -37,6 +37,12 @@ CONTRAT_CHASSE_KEY = "pda_Frontier_ContratChasse"
 # Groupe de la liste du PDA : sans lui, les contrats s'entassaient sous un
 # en-tete « --- » (groupe sans nom) avec le journal et l'accueil.
 GROUPE_CONTRATS = "pda_Frontier_GroupeContrats"
+# Contrats de RECUPERATION de reputation (factions neutres/bleues) : une
+# faction provoquee reste bleue mais tire ; ces contrats sont le seul
+# retour possible quand le PDA vanille n'a que des chapitres uniques
+# (Polaris, Trader, PrennFederation) ou rien du tout (ArkenianRepublic,
+# Tresari, Karana, Ravagers, STRY).
+GROUPE_REPUTATION = "pda_Frontier_GroupeReputation"
 # Groupe « Mission Frontier » : l'accueil + le journal (l'ancien groupe sans
 # nom « --- » melangeait nos chapitres avec le reste). Demande Daflo 29/11 :
 # « a la place de ---(1) mettre MISSION FRONTIER ».
@@ -290,11 +296,12 @@ VIDEO_TEXTES = [
     ("pda_Frontier_PhenixVideo",
      "The Phoenix Protocol", "Le Protocole Phénix"),
     ("pda_Frontier_VideoD",
-     "The Phoenix Protocol transmission. Watched once, archived forever.",
-     "La transmission du Protocole Phénix. Vue une fois, archivée pour "
-     "toujours."),
-    ("pda_Frontier_VideoT", "Transmission viewed (tick it)",
-     "Transmission visionnée (coche-la)"),
+     "The Phoenix Protocol transmission: the campaign dossier. Read it, it "
+     "stays archived.",
+     "La transmission du Protocole Phénix : le dossier de campagne. À lire, "
+     "il reste archivé."),
+    ("pda_Frontier_VideoT", "Dossier read (tick it)",
+     "Dossier consulté (coche-le)"),
     ("pda_Frontier_Journal_D",
      "Recovery log of station Vigie-1, found drifting in orbit.",
      "Journal de la station Vigie-1, trouvé en orbite dérivante."),
@@ -309,12 +316,23 @@ CONTRAT_TEXTES = [
      "UCH Contract: Hunting",
      "Contrat UCH : Chasse"),
     ("pda_Frontier_ContratChasse_D",
-     "Repeatable contract. Bring down 10 hostiles -- Zirax troops and "
-     "their variants. Payment: 250 credits and 25 reputation with the "
-     "UCH, every time. Take it, clear it, take it again.",
-     "Contrat répétable. Abats 10 hostiles -- troupes Zirax et leurs "
-     "variants. Paiement : 250 crédits et 25 de réputation UCH, à chaque "
-     "fois. Prends-le, remplis-le, reprends-le."),
+     "Repeatable contract.\nZirax patrols still walk the Frontier: every "
+     "one that falls is a UCH world breathing easier.\n\n"
+     "[b]What to do[/b]\n"
+     "- Find Zirax troops: bases, patrols, drone flights -- anywhere in "
+     "the Frontier.\n"
+     "- Bring down 10 of them: Minigun, Shotgun, Laser, Rocket, Commander."
+     "\n"
+     "- Collect: 1 000 credits + 25 UCH reputation.\n"
+     "- Take it again: the contract never runs out.",
+     "Contrat répétable.\nLes patrouilles Zirax tiennent encore la "
+     "Frontière : chacune qui tombe est un monde UCH qui respire mieux."
+     "\n\n[b]Ce qu'il faut faire[/b]\n"
+     "- Trouve des troupes Zirax : bases, patrouilles, vols de drones -- "
+     "partout dans la Frontière.\n"
+     "- Abats-en 10 : Minigun, Shotgun, Laser, Rocket, Commander.\n"
+     "- Encaisse : 1 000 crédits + 25 de réputation UCH.\n"
+     "- Reprends-le : le contrat ne s'épuise jamais."),
     ("pda_Frontier_ContratChasse_T", "10 hostiles down",
      "10 hostiles abattus"),
     ("pda_Frontier_ContratChasse_A", "Bring down 10 hostiles",
@@ -346,16 +364,16 @@ CIBLES = ["ZiraxMinigun", "ZiraxShotgun", "ZiraxLaser", "ZiraxRocket",
 CONTRATS = [
     {"key": CONTRAT_CHASSE_KEY,
      "check": "SubjectKilled", "names": CIBLES, "amount": 10, "ops": [],
-     "rewards": (("Item", "MoneyCard", 250), ("Reputation", "UCH", 25))},
+     "rewards": (("Item", "MoneyCard", 1000), ("Reputation", "UCH", 25))},
     {"key": "pda_Frontier_ContratLivraison",
      "check": "InventoryContainsCountOfItem",
      "names": ["Player"], "types": ["IronIngot"], "amount": 30,
      "ops": ["InventoryOp: IronIngot#-30#0#0"],
-     "rewards": (("Item", "MoneyCard", 150), ("Reputation", "UCH", 15))},
+     "rewards": (("Item", "MoneyCard", 600), ("Reputation", "UCH", 15))},
     {"key": "pda_Frontier_ContratNettoyage",
      "check": "BlockDestroyed",
      "types": ["Core", "CoreNPC", "CoreNPCAdmin"], "amount": 1, "ops": [],
-     "rewards": (("Item", "MoneyCard", 400), ("Reputation", "UCH", 40))},
+     "rewards": (("Item", "MoneyCard", 1600), ("Reputation", "UCH", 40))},
     {"key": "pda_Frontier_ContratBA",
      "check": "SubjectKilled",
      # CLASSES REELLEMENT SPAWNEES par une attaque de base, toutes factions
@@ -376,42 +394,96 @@ CONTRATS = [
                "DroneTroopsTransport", "DroneTroopsTransport01",
                "DroneBatteredCannon", "DroneBatteredBomber"],
      "amount": 5, "ops": [],
-     "rewards": (("Item", "MoneyCard", 300), ("Reputation", "UCH", 30))},
+     # Audit 01/12 : sans attaque de base, le contrat attendait un tirage
+     # aleatoire. L'activation lance la vague elle-meme (2x les kills) :
+     # `AttackStructureNearPlayer` fait viser la structure du joueur, donc le
+     # scenario reste une defense de base et la tache a toujours de quoi
+     # compter. Classes = celles que le check accepte deja.
+     "ops_start": ["SpawnDrone: 10; DroneBaseAttackMinigun; "
+                   "AttackStructureNearPlayer; dummy; Zirax;false;false"],
+     "rewards": (("Item", "MoneyCard", 1200), ("Reputation", "UCH", 30))},
     {"key": "pda_Frontier_ContratExpedition",
      "check": "PlayfieldEntered",
-     "names": ["Sunrise"], "amount": 1, "ops": [],
-     "rewards": (("Item", "MoneyCard", 500), ("Reputation", "UCH", 50))},
+     # Audit 01/12 : un simple saut dans le playfield etait le meilleur ratio
+     # du jeu (500 cr + 50 rep pour 2 minutes). La tache vise maintenant un
+     # POI reel du playfield : atterrir et rejoindre l'avant-poste Rados.
+     "names": ["Sunrise"], "poi": ["RadosAuxT1Snow"], "amount": 1, "ops": [],
+     "rewards": (("Item", "MoneyCard", 2000), ("Reputation", "UCH", 50))},
 ]
 
 CONTRAT_TEXTES_EXTRA = []
 CONTRAT_TEXTES_EXTRA.append(
     ("pda_Frontier_ContratLivraison_D",
-     "Repeatable contract. Hold 30 iron ingots in your inventory: the UCH "
-     "collects them on completion and pays 150 credits + 15 reputation.",
-     "Contrat répétable. Tiens 30 lingots de fer dans ton inventaire : "
-     "l'UCH les prélève à la complétion et paie 150 crédits + 15 de "
-     "réputation."))
+     "Repeatable contract.\nThe UCH yards run on Frontier iron, and the "
+     "ore is worth more in your hold than in the ground.\n\n"
+     "[b]What to do[/b]\n"
+     "- Mine iron ore and smelt it in a constructor: hold 30 iron ingots."
+     "\n"
+     "- Keep them in your inventory -- the UCH takes them when the task "
+     "completes.\n"
+     "- Collect: 600 credits + 15 UCH reputation.\n"
+     "- Take it again: the contract never runs out.",
+     "Contrat répétable.\nLes chantiers UCH tournent au fer de la "
+     "Frontière, et le minerai vaut plus dans ta soute que dans le sol."
+     "\n\n[b]Ce qu'il faut faire[/b]\n"
+     "- Mine du minerai de fer et fonds-le au constructeur : tiens 30 "
+     "lingots de fer.\n"
+     "- Garde-les dans ton inventaire -- l'UCH les prélève à la "
+     "validation.\n"
+     "- Encaisse : 600 crédits + 15 de réputation UCH.\n"
+     "- Reprends-le : le contrat ne s'épuise jamais."))
 CONTRAT_TEXTES_EXTRA.append(
     ("pda_Frontier_ContratNettoyage_D",
-     "Repeatable contract. Destroy the core of one hostile base -- any "
-     "faction, any planet. Payment: 400 credits + 40 reputation.",
-     "Contrat répétable. Détruis le noyau d'une base hostile -- n'importe "
-     "quelle faction, n'importe quelle planète. Paiement : 400 crédits + "
-     "40 de réputation."))
+     "Repeatable contract.\nEvery hostile core still pulsing is a supply "
+     "line the UCH cannot use: kill the core and the base goes quiet."
+     "\n\n[b]What to do[/b]\n"
+     "- Pick any hostile base -- any faction, any planet.\n"
+     "- Fight your way to the core and destroy it.\n"
+     "- Collect: 1 600 credits + 40 UCH reputation.\n"
+     "- Take it again: the contract never runs out.",
+     "Contrat répétable.\nChaque noyau hostile encore actif est une ligne "
+     "d'approvisionnement que l'UCH ne peut pas utiliser : détruis le "
+     "noyau et la base se tait.\n\n[b]Ce qu'il faut faire[/b]\n"
+     "- Choisis une base hostile -- n'importe quelle faction, n'importe "
+     "quelle planète.\n"
+     "- Ouvre-toi un chemin jusqu'au noyau et détruis-le.\n"
+     "- Encaisse : 1 600 crédits + 40 de réputation UCH.\n"
+     "- Reprends-le : le contrat ne s'épuise jamais."))
 CONTRAT_TEXTES_EXTRA.append(
     ("pda_Frontier_ContratBA_D",
-     "Repeatable contract. Your base gets attacked -- defend it. Bring down "
-     "5 attackers: drones, the troop transport, or the soldiers it drops. "
-     "Payment: 300 credits + 30 reputation.",
-     "Contrat répétable. Ta base est attaquée -- défends-la. Abats 5 "
-     "assaillants : drones, transport de troupes ou soldats qui en "
-     "débarquent. Paiement : 300 crédits + 30 de réputation."))
+     "Repeatable contract.\nThe assault wave comes when you call it -- no "
+     "need to wait for a random attack.\n\n"
+     "[b]What to do[/b]\n"
+     "- Own a base and stand next to it.\n"
+     "- Activate the contract: the assault wave launches against your base.\n"
+     "- Shoot down 5 attackers: drones, the troop transport, or the soldiers "
+     "it drops.\n"
+     "- Collect: 1 200 credits + 30 UCH reputation.\n"
+     "- Take it again: the contract never runs out.",
+     "Contrat répétable.\nLa vague d'assaut vient quand tu l'appelles -- "
+     "plus besoin d'attendre une attaque aléatoire.\n\n"
+     "[b]Ce qu'il faut faire[/b]\n"
+     "- Possède une base et tiens-toi à côté.\n"
+     "- Active le contrat : la vague d'assaut se lance contre ta base.\n"
+     "- Abats 5 assaillants : drones, transport de troupes ou soldats qu'il "
+     "débarque.\n"
+     "- Encaisse : 1 200 crédits + 30 de réputation UCH.\n"
+     "- Reprends-le : le contrat ne s'épuise jamais."))
 CONTRAT_TEXTES_EXTRA.append(
     ("pda_Frontier_ContratExpedition_D",
-     "Repeatable contract. Reach the neighbouring planet Sunrise -- "
-     "survey it for the UCH. Payment: 500 credits + 50 reputation.",
-     "Contrat répétable. Atteins la planète voisine Sunrise -- "
-     "reconnais-la pour l'UCH. Paiement : 500 crédits + 50 de réputation."))
+     "Repeatable contract.\nThe UCH wants eyes on Sunrise, the "
+     "neighbouring world -- and pays for the flight.\n\n"
+     "[b]What to do[/b]\n"
+     "- Take off and fly to Sunrise, the neighbouring planet.\n"
+     "- Land and reach the Rados outpost: the task validates within 400 m.\n"
+     "- Collect: 2 000 credits + 50 UCH reputation.\n"
+     "- Take it again: the contract never runs out.",
+     "Contrat répétable.\nL'UCH veut des yeux sur Sunrise, le monde "
+     "voisin -- et paie le vol.\n\n[b]Ce qu'il faut faire[/b]\n"
+     "- Décolle et rejoins Sunrise, la planète voisine.\n"
+     "- Atterris et rejoins l'avant-poste Rados : la tâche se valide à 400 m.\n"
+     "- Encaisse : 2 000 crédits + 50 de réputation UCH.\n"
+     "- Reprends-le : le contrat ne s'épuise jamais."))
 # Titres de TACHE et d'ACTION des 4 contrats (le generique « Livraison
 # task » / « Livraison : objectif » du premier jet s'affichait tel quel
 # dans la liste du PDA).
@@ -527,26 +599,74 @@ PLANETE = "Contact Point Alpha"
 # (suffixe de cle, FR, EN, reputation UCH requise)
 # Echelle officielle (DefReputation.ecf) : Hostile 0-6000, Inamical 6001-12000,
 # Neutre 12001-18000, Amical 18001-24000, Honore 24001-30000. Le joueur
-# DEMARRE a 20 000 avec l'UCH : les seuils sont donc au-dessus de 20 000, et
-# le dernier tombe pile sur la frontiere « Honore ». Un contrat de base paie
-# 15-50 points : 1 000 points = une vingtaine de contrats, 4 001 = le long
-# cours (les contrats de palier eux-memes en rendent 30 a 350).
-PALIERS = (("Allie", "Allié", "Allied", 21000),
-           ("Veteran", "Vétéran", "Veteran", 22500),
-           ("Champion", "Champion", "Champion", 24001))
+# DEMARRE a 20 000 avec l'UCH. Audit du 01/12 : l'histoire seule rend +9 550
+# de reputation UCH (6 350 vanille + 3 200 des chapitres Frontier) — les
+# anciens seuils (21 000 / 22 500 / 24 001) tombaient donc tout seuls. Les
+# seuils sont remontes au-dessus de la campagne : 26 000 (mi-campagne),
+# 27 500, 29 000 (fin de campagne, plafond moteur 30 000).
+PALIERS = (("Allie", "Allié", "Allied", 26000),
+           ("Veteran", "Vétéran", "Veteran", 27500),
+           ("Champion", "Champion", "Champion", 29000))
 # Points de deblocage (Type: UP) rendus par un contrat de palier. L'arbre
 # techno du jeu achete ses deblocages avec ces points : c'est le pendant
 # natif des « blueprints T2 par la reputation » (PHASE 4).
 UP_PALIERS = (3, 5, 8)
 # par famille, dans l'ordre des paliers : (montant, credits, rep. UCH[, lieu])
 PALIER_VALEURS = {
-    "Chasse": ((20, 600, 50), (35, 1200, 90), (60, 2500, 150)),
-    "Livraison": ((60, 360, 30), (105, 720, 55), (180, 1500, 90)),
-    "Nettoyage": ((2, 960, 80), (4, 1920, 145), (6, 4000, 240)),
-    "BA": ((10, 720, 60), (18, 1440, 110), (30, 3000, 180)),
-    "Expedition": ((1, 1200, 100, "Nomad Moon"), (1, 2400, 180, "Mote"),
-                   (1, 5000, 350, "Omicron")),
+    "Chasse": ((20, 2400, 50), (35, 4800, 90), (60, 10000, 150)),
+    "Livraison": ((60, 1440, 30), (105, 2880, 55), (180, 6000, 90)),
+    "Nettoyage": ((2, 3840, 80), (4, 7680, 145), (6, 16000, 240)),
+    "BA": ((10, 2880, 60), (18, 5760, 110), (30, 12000, 180)),
+    "Expedition": ((1, 4800, 100, "Nomad Moon"), (1, 9600, 180, "Mote"),
+                   (1, 20000, 350, "Omicron")),
 }
+# BUTIN des paliers (demande Daflo 02/12 : « 23 cycles n'est pas un souci si
+# cela en vaut la peine »). L'arbre complet coute 4 513 points et le leveling
+# n'en donne que ~2 701 : les paliers doivent valoir le detour au-dela de l'UP.
+# Un cycle complet des 15 contrats rend ~98 zascosium, 48 erestrum, 80
+# neodyme, 315 pentaxid, 85 or, ~2 300 munitions T2 + 60 000 credits.
+PALIER_LOT = {
+    "Chasse": (
+        (("ZascosiumIngot", 8), ("15mmBulletT2", 300)),
+        (("ZascosiumIngot", 15), ("ErestrumIngot", 8), ("15mmBulletT2", 500)),
+        (("ZascosiumIngot", 25), ("ErestrumIngot", 15), ("SathiumIngot", 20),
+         ("15mmBulletT2", 800))),
+    "Livraison": (
+        (("PentaxidCrystal", 15), ("NeodymiumIngot", 10)),
+        (("PentaxidCrystal", 30), ("NeodymiumIngot", 20), ("ErestrumIngot", 10)),
+        (("PentaxidCrystal", 60), ("NeodymiumIngot", 40), ("ErestrumIngot", 20))),
+    "Nettoyage": (
+        (("MechanicalComponents", 15), ("EnergyMatrix", 3), ("GoldIngot", 10)),
+        (("MechanicalComponents", 30), ("EnergyMatrix", 6), ("GoldIngot", 20)),
+        (("MechanicalComponents", 60), ("EnergyMatrix", 12), ("GoldIngot", 40))),
+    "BA": (
+        (("15mmBulletT2", 200), ("NeodymiumIngot", 10)),
+        (("15mmBulletT2", 400), ("ZascosiumIngot", 10)),
+        (("15mmBulletT2", 700), ("ZascosiumIngot", 20), ("SathiumIngot", 15))),
+    "Expedition": (
+        (("PentaxidCrystal", 30), ("GoldIngot", 15)),
+        (("PentaxidCrystal", 60), ("ErestrumIngot", 15)),
+        (("PentaxidCrystal", 120), ("ZascosiumIngot", 20))),
+}
+# libelles lisibles pour les textes (le nom technique ne s'affiche jamais)
+_LOT_NOM = {
+    "ZascosiumIngot": ("zascosium ingots", "lingots de zascosium"),
+    "ErestrumIngot": ("erestrum ingots", "lingots d'érestum"),
+    "SathiumIngot": ("sathium ingots", "lingots de sathium"),
+    "NeodymiumIngot": ("neodymium ingots", "lingots de néodyme"),
+    "PentaxidCrystal": ("pentaxid crystals", "cristaux de pentaxid"),
+    "GoldIngot": ("gold ingots", "lingots d'or"),
+    "MechanicalComponents": ("mechanical components", "composants mécaniques"),
+    "EnergyMatrix": ("energy matrices", "matrices d'énergie"),
+    "15mmBulletT2": ("15 mm T2 rounds", "balles 15 mm T2"),
+}
+
+
+def _lot_txt(lot) -> tuple:
+    """(EN, FR) du butin d'un palier : "8 zascosium ingots, 300 ..."."""
+    en = ", ".join(f"{n} {_LOT_NOM[i][0]}" for i, n in lot)
+    fr = ", ".join(f"{n} {_LOT_NOM[i][1]}" for i, n in lot)
+    return en, fr
 _PALIER_NOM = {"Chasse": ("Hunting", "Chasse"),
                "Livraison": ("Delivery", "Livraison"),
                "Nettoyage": ("POI Cleanup", "Nettoyage de POI"),
@@ -585,11 +705,13 @@ def contrats_paliers() -> list:
         for (palier, valeurs), up in zip(zip(PALIERS, PALIER_VALEURS[famille]),
                                          UP_PALIERS):
             montant, credits, rep, *lieu = valeurs
+            lot = PALIER_LOT[famille][UP_PALIERS.index(up)]
             spec = {"key": b["key"] + palier[0], "check": b["check"],
                     "amount": montant, "rep": palier[3],
                     "rewards": (("Item", "MoneyCard", credits),
                                 ("Reputation", "UCH", rep),
-                                ("UP", up))}
+                                ("UP", up))
+                               + tuple(("Item", nom, n) for nom, n in lot)}
             for cle in ("names", "types"):
                 if b.get(cle):
                     spec[cle] = b[cle]
@@ -598,6 +720,60 @@ def contrats_paliers() -> list:
             if b.get("ops"):
                 spec["ops"] = [f"InventoryOp: IronIngot#-{montant}#0#0"]
             out.append(spec)
+    return out
+
+
+REPUTATION_CONTRATS = (
+    ("ArkenianRepublic", "the Arkenian Republic", "la République arkenienne"),
+    ("Tresari", "the Tresari", "les Tresari"),
+    ("Karana", "the Karana", "les Karana"),
+    ("Ravagers", "the Ravagers", "les Ravagers"),
+    ("STRY", "STRY", "STRY"),
+    ("Polaris", "the Polaris", "les Polaris"),
+    ("Trader", "the Trader Guild", "la Guilde des marchands"),
+    ("PrennFederation", "the Prenn Federation", "la Fédération de Prenn"),
+)
+
+
+def contrats_reputation() -> list:
+    """Un contrat de livraison repetable par faction neutre : +75 de
+    reputation avec ELLE (pas l'UCH). Meme idiome que le contrat de
+    Livraison : presence dans l'inventaire puis prelevement.
+    Audit 01/12 : +15 / 45 min demandait 20 contrats (15 h) pour annuler un
+    seul kill (-300) ; +75 / 20 min ramene ca a 4 contrats, ~1 h 20."""
+    return [{"key": "pda_Frontier_Reputation" + faction,
+             "group": GROUPE_REPUTATION,
+             "check": "InventoryContainsCountOfItem",
+             "names": ["Player"], "types": ["IronIngot"], "amount": 30,
+             "ops": ["InventoryOp: IronIngot#-30#0#0"],
+             "delay": 20,
+             "rewards": (("Item", "MoneyCard", 400),
+                         ("Reputation", faction, 75))}
+            for faction, _en, _fr in REPUTATION_CONTRATS]
+
+
+def textes_reputation() -> list:
+    """[(cle, EN, FR)] des contrats de recuperation de reputation."""
+    out = []
+    for faction, en, fr in REPUTATION_CONTRATS:
+        cle = "pda_Frontier_Reputation" + faction
+        out += [
+            (cle, "Contract: %s - repair the trust" % en,
+             "Contrat : %s - réparer la confiance" % fr),
+            (cle + "_D",
+             "Repeatable. Deliver 30 iron ingots to %s. Payment: 400 credits "
+             "and 75 reputation with them, every time." % en,
+             "Contrat répétable. Livre 30 lingots de fer à %s. Paiement : "
+             "400 crédits et 75 de réputation avec eux, à chaque fois." % fr),
+            (cle + "_T", "Deliver 30 iron ingots", "Livrer 30 lingots de fer"),
+            (cle + "_A", "Deliver 30 iron ingots", "Livrer 30 lingots de fer"),
+            (cle + "_AD",
+             "They remember the shots you fired -- but they also count the "
+             "crates you bring.",
+             "Ils se souviennent des tirs essuyés -- mais ils comptent aussi "
+             "les caisses que tu apportes."),
+            (cle + "_OK", "Trust restored a little.", "La confiance revient un peu."),
+        ]
     return out
 
 
@@ -622,16 +798,22 @@ def textes_paliers() -> list:
         cons_en, cons_fr = cons_en.format(n=n), cons_fr.format(n=n)
         cred, rep = spec["rewards"][0][2], spec["rewards"][1][2]
         seuil = f"{palier[3]:,}".replace(",", " ")
+        lot = PALIER_LOT[famille][UP_PALIERS.index(
+            next(r[1] for r in spec["rewards"] if r[0] == "UP"))]
+        lot_en, lot_fr = _lot_txt(lot)
         out += [
             (k, f"UCH Contract: {en_nom} -- {palier[2]}",
              f"Contrat UCH : {fr_nom} — {palier[1]}"),
             (k + "_D",
              f"Tier {palier[2]}: opens at {seuil} reputation with the UCH. "
              f"Repeatable. {_maj(cons_en)}. Payment: {cred} credits + {rep} "
-             f"reputation.",
+             f"reputation, plus the unlock points and the loot below.\n"
+             f"Loot: {lot_en}.",
              f"Palier {palier[1]} : se débloque à {seuil} de réputation avec "
              f"l'UCH. Contrat répétable. {_maj(cons_fr)}. Paiement : {cred} "
-             f"crédits + {rep} de réputation."),
+             f"crédits + {rep} de réputation, plus les points de déblocage et "
+             f"le butin ci-dessous.\n"
+             f"Butin : {lot_fr}."),
             (k + "_T", _maj(cons_en), _maj(cons_fr)),
             (k + "_A", _maj(cons_en), _maj(cons_fr)),
             (k + "_AD",
@@ -966,7 +1148,7 @@ def build_contrat(existing_chapters: list, spec: dict):
     chap.children.append(e("Activatable", restriction, k))
     chap.children.append(e("Visibility", restriction, k))
     chap.children.append(e("PlayerLevel", "1", k))
-    chap.children.append(e("Group", GROUPE_CONTRATS, k))
+    chap.children.append(e("Group", spec.get("group", GROUPE_CONTRATS), k))
     if spec.get("rep"):
         chap.children.append(e("Faction", "UCH", k))
         chap.children.append(e("ReputationLevel", str(spec["rep"]), k))
@@ -976,8 +1158,12 @@ def build_contrat(existing_chapters: list, spec: dict):
     actions = e("Actions", "", tc)
     act = e("ActionTitle", spec["key"] + "_A", a_ind, seq=True)
     act.children.append(e("Description", spec["key"] + "_AD", ac))
-    act.children.append(e("Check", spec["check"], ac))
-    if spec.get("names"):
+    # `poi` (expedition) : la cible est un POI reel, pas le playfield entier.
+    act.children.append(e("Check", "NearPoi" if spec.get("poi")
+                          else spec["check"], ac))
+    if spec.get("poi"):
+        act.children.append(seq_parent("Names", spec["poi"], ac))
+    elif spec.get("names"):
         act.children.append(seq_parent("Names", spec["names"], ac))
     if spec.get("types"):
         act.children.append(seq_parent("Types", spec["types"], ac))
@@ -985,6 +1171,13 @@ def build_contrat(existing_chapters: list, spec: dict):
     act.children.append(e("AllowManualCompletion", "true", ac))
     actions.children.append(act)
     task.children.append(actions)
+    if spec.get("ops_start"):
+        # Vague lancee A L'ACTIVATION (defense de base) : meme forme que les
+        # ops de tache des chapitres du Front (cotees, jamais nues).
+        ops = e("OnActivatePlayfieldOps", "", tc)
+        for op in spec["ops_start"]:
+            ops.children.append(e(None, "'" + op + "'", tc + "  ", seq=True))
+        task.children.append(ops)
     if spec.get("ops"):
         ops = e("OnCompletePlayerOps", "", tc)
         for op in spec["ops"]:
@@ -1023,7 +1216,7 @@ def build_contrat(existing_chapters: list, spec: dict):
     # DELAI avant de reprendre le MEME contrat, en minutes de jeu (modele
     # vanilla : 45). A 0, un contrat termine se re-arme aussitot et la
     # campagne devient un tapis roulant.
-    repeat.children.append(e("Delay", "45", k + "  "))
+    repeat.children.append(e("Delay", str(spec.get("delay", 45)), k + "  "))
     repeat.children.append(e("DelayAdd", "0", k + "  "))
     repeat.children.append(e("NoReminder", "'true'", k + "  "))
     chap.children.append(repeat)
@@ -1128,7 +1321,8 @@ def main() -> int:
         jetons = tuple([CHAPTER_KEY, JOURNAL_KEY, VIDEO_KEY,
                         CONTRAT_CHASSE_KEY]
                        + [c["key"] for c in CONTRATS]
-                       + [c["key"] for c in contrats_paliers()])
+                       + [c["key"] for c in contrats_paliers()]
+                       + [c["key"] for c in contrats_reputation()])
         root.children = [c for c in root.children
                          if not (getattr(c, "key", None) == "ChapterTitle"
                                  and c.value in jetons)]
@@ -1153,14 +1347,20 @@ def main() -> int:
     for spec in contrats_paliers():
         root.children.append(build_contrat(chapters, spec))
 
-    ajouts = 8 + len(contrats_paliers())   # 3 accueil/journal/video + 5 contrats
+    # Les 8 contrats de recuperation de reputation (factions bleues).
+    for spec in contrats_reputation():
+        root.children.append(build_contrat(chapters, spec))
+
+    ajouts = 8 + len(contrats_paliers()) + len(contrats_reputation())   # accueil/journal/video + 5 + paliers + reputation
     # TOUTES les cles ecrites dans le YAML doivent exister dans le CSV, sinon
     # le jeu affiche la cle brute (vecu 28/11 : « pda_Frontier_Log1 » dans la
     # liste du PDA, et le titre du chapitre journal).
     textes = (TEXTES + VIDEO_TEXTES + CONTRAT_TEXTES + CONTRAT_TEXTES_EXTRA
               + [(JOURNAL_KEY, "Journal of Vigie-1", "Journal de Vigie-1"),
+                 (GROUPE_REPUTATION, "Reputation - repair", "Réputation - réparation"),
                  (GROUPE_CONTRATS, "UCH Contracts", "Contrats UCH"),
                  (GROUPE_MISSION, "Frontier Mission", "Mission Frontier")]
+              + textes_reputation()
               + [(j, ten, tfr) for (j, ten, tfr, _en, _fr) in DATALOGS]
               + [(j + "_A", ten, tfr) for (j, ten, tfr, _en, _fr) in DATALOGS]
               + [(j + "_D", en, fr) for (j, _ten, _tfr, en, fr) in DATALOGS])

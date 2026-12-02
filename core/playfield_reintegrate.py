@@ -897,6 +897,11 @@ def find_missing_arrivals(root) -> List[Placement]:
             planet = next((f for f in rows if len(f) >= 7), None)
             if planet is None:
                 continue
+            # Un compagnon stellaire (`Sun`, `SunRandom`) n'est pas une
+            # planete : son secteur n'a pas vocation a recevoir une orbite
+            # d'arrivee (faux positif constate 02/12 sur 5 etoiles doubles).
+            if _strip_quotes(planet[2]).casefold().startswith("sun"):
+                continue
             arrival_name = f"{_strip_quotes(planet[1])} Sector"
             if arrival_name.casefold() in used:
                 continue

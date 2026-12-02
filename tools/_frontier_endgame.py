@@ -54,7 +54,8 @@ from core.yamllite.parser import parse_yaml_text  # noqa: E402
 GROUPE_DONJON = "pda_FrontDonjon_Groupe"
 GROUPE_EVENT = "pda_FrontEvent_Groupe"
 GROUPE_FIN = "pda_FrontFin_Groupe"
-PREFIXES = ("pda_FrontDonjon_", "pda_FrontEvent_", "pda_FrontFin_")
+PREFIXES = ("pda_FrontDonjon_", "pda_FrontEvent_", "pda_FrontFin_",
+            "pda_FrontSol_")
 
 # Le 4e champ de SpawnEnemy impose la FACTION ; la classe ne donne que
 # l'allure et l'arme (EClassConfig.ecf).
@@ -98,10 +99,13 @@ DONJONS = (
                "Un convoi s'est crashé dans la neige avec trois conteneurs à "
                "bord. Les pirates sont arrivés les premiers : tiens l'épave, "
                "conteneur par conteneur."),
-     "vagues": tuple(("Pirates", HUMAINS, 3 + i,
+     "vagues": tuple(("Pirates", HUMAINS, 4 + i,
                       (f"container {i + 1} of 3", f"conteneur {i + 1} sur 3"))
                      for i in range(3)),
-     "boss": None,
+     # Audit 01/12 : seul donjon sans gardien, et le plus riche en or
+     # vendable -> vagues relevees (4/5/6) et un gardien.
+     "boss": ("Warlord", (MECA,), 1,
+              ("the wreck guardian", "le gardien de l'épave")),
      "loot": (("ZascosiumIngot", 40), ("ErestrumIngot", 40), ("GoldIngot", 40)),
      "credits": 3000, "rep": 150},
     {"id": "Forteresse", "titre": ("The Border Fortress", "La Forteresse frontalière"),
@@ -198,6 +202,8 @@ CAPITALES = (
      # est ecarte : noyau `CoreNPCAdmin` invulnerable ET bouclier de 50 000 PV
      # qui recharge a 150/s -- infaisable a pied (vecu 29/11, deux retours).
      "site": "LegacyFloatingT2", "tenu": "TheLegacy",
+     # Audit 01/12 : capitales progressives (4k/6k/9k ; contre 8/12/16).
+     "credits": 4000, "contre": 2,
      "titre": ("Mivoi: the Legacy Archive", "Mivoi : l'Archive de l'Héritage"),
      "site_nom": ("the Legacy Archive", "l'Archive de l'Héritage"),
      "enjeu": ("the Legacy machine that corrupts worlds",
@@ -217,6 +223,7 @@ CAPITALES = (
                  "que tu prends.")},
     {"id": "Botarokk", "pf": "Botarokk", "dossier": "HomeworldPirates",
      "site": "PiratesMain", "tenu": "Pirates",
+     "credits": 6000, "contre": 3,
      "titre": ("Botarokk: the Pirates' den", "Botarokk : le repaire des Pirates"),
      "site_nom": ("the Pirates' main base", "la base principale des Pirates"),
      "enjeu": ("the nest every raid on the frontier sets out from",
@@ -231,36 +238,63 @@ CAPITALES = (
                  "sauter le noyau. Ils ne l'entendront pas de cette oreille "
                  "-- sois prêt à tenir ce que tu prends.")},
     {"id": "Zeyhines", "pf": "Zeyhines", "dossier": "HomeworldZirax",
-     # ZiraxDefense = BA_ZiraxPalaceDefence1/2 : noyau `CoreNPC` destructible,
-     # sans bouclier. Le Palais lui-meme est ecarte pour la meme raison que
-     # l'Infecteur : `CoreNPCAdmin` + bouclier qui recharge, infaisable a pied.
-     "site": "ZiraxDefense", "tenu": "Zirax",
-     "titre": ("Zeyhines: the Palace defences", "Zeyhines : les défenses du Palais"),
-     "site_nom": ("the Palace defence towers", "les tours de défense du Palais"),
+     # Cible : `SerduMain`, dont les tours auxiliaires `SerduDefense`
+     # ("Apostate Defense", noyau `CoreNPC`, sans bouclier) sont REELLEMENT
+     # posees (save du 30/11 : 3 tours). `ZiraxDefense` est ecarte : POI
+     # auxiliaire qu'AUCUN POI ne liste dans `AuxiliaryPOIs` -> jamais pose,
+     # aucune graine ne le fera apparaitre (vecu 30/11, pas de marqueur).
+     # Le Palais et le Conseil sont ecartes : `CoreNPCAdmin` + bouclier qui
+     # recharge, infaisable a pied.
+     "site": "SerduMain", "tenu": "Serdu",
+     "credits": 9000, "contre": 4,
+     "titre": ("Zeyhines: the Serdu guard", "Zeyhines : la garde serdu"),
+     "site_nom": ("the Serdu guard towers", "les tours de la garde serdu"),
      "enjeu": ("the seat of the empire that wants the galaxy",
                "le trône de l'empire qui veut la galaxie"),
      "types": ("Core", "CoreNPC"),
-     "cible_t": ("Take the Palace defences", "Prendre les défenses du Palais"),
-     "cible_a": ("Destroy the core of the Palace defence towers",
-                 "Détruire le noyau des tours de défense du Palais"),
-     "cible_d": ("The Palace itself is a fortress no fleet has cracked -- but "
-                 "its defence towers are ordinary Zirax works: six turrets and "
-                 "one core each. Take them down and the Palace loses its eyes.",
+     "cible_t": ("Break the Serdu guard", "Briser la garde serdu"),
+     "cible_a": ("Destroy the core of the Serdu defence towers",
+                 "Détruire le noyau des tours de défense serdu"),
+     "cible_d": ("The Palace itself is a fortress no fleet has cracked. But "
+                 "the Serdu -- its temple guard -- ring it with ordinary "
+                 "defence towers: turrets and one core each. Take them down "
+                 "and the Palace loses its eyes. They will come for you.",
                  "Le Palais lui-même est une forteresse qu'aucune flotte n'a "
-                 "brisée -- mais ses tours de défense sont de l'ouvrage Zirax "
-                 "ordinaire : six tourelles et un noyau chacune. Abats-les et "
-                 "le Palais perd ses yeux.")},
+                 "brisée. Mais les Serdu -- sa garde templière -- l'encerclent "
+                 "de tours de défense ordinaires : des tourelles et un noyau "
+                 "chacune. Abats-les et le Palais perd ses yeux. Ils viendront "
+                 "te chercher.")},
 )
 FINALE = {"id": "Retour",
           "titre": ("Protocol Phoenix: the Engine", "Protocole Phénix : le Moteur"),
-          "loot": (("WarpDriveCVEpicUpgradeKit", 1), ("ArmorHeavyEpic", 1)),
+          # Phase 9 : le Moteur warp Frontier (bloc du scenario). Le portail
+          # est retire du loot : il exige un appareil+structure d'arrivee dans
+          # le playfield cible (« aucune destination » sinon), donc il ne peut
+          # pas ouvrir un systeme neuf -- le Sol s'atteint au warp (30/11).
+          "loot": (("Frontier_Moteur_Warp", 1), ("ArmorHeavyEpic", 1)),
           "credits": 10000, "rep": 500}
 CONTRE = 4            # drones a abattre apres une prise (meme regle que le front)
+# ... et on en spawn 4x plus : des vaisseaux TIERS descendent les drones et la
+# tache ne compte que les kills du joueur (2 retours en jeu, 29 et 30/11).
+CONTRE_MULT = 4
 # Noyaux invulnerables (BlocksConfig : IsDestructible: false). Un objectif de
 # chapitre qui ne vise QUE ceux-la ne peut JAMAIS se valider en jeu, sans un
 # mot au log : vecu 29/11 sur l'Infecteur de Mivoi (noyau admin, bouclier de
 # 50 000 PV -- le joueur a passe une heure dessus pour rien).
 NOYAUX_ADMIN = {"CoreNPCAdmin", "CorePlayerAdmin"}
+
+# ---------------------------------------------------------------------------
+# PHASE 9, etape 5 : l'arc « Reconstruction de la Terre » (5 chapitres).
+# La finale donne le Moteur et le Portail ; l'arc se joue dans le systeme Sol
+# cache, ou il n'y a AUCUN POI : les preuves sont les playfields, un bloc pose
+# (module de propriete) et des livraisons (idiome du contrat de Livraison).
+COEUR = "CoeurPhenix"
+CLE_SOL = ["pda_FrontSol_Etablir", "pda_FrontSol_Recolter",
+           "pda_FrontSol_Purifier", "pda_FrontSol_Ramener",
+           "pda_FrontSol_Epilogue"]
+SOL_PFS = (("Sol-Lune", "Sol_Lune"), ("Sol-Hub", "Sol_Hub"),
+           ("Sol-Terre", "Sol_Terre"))
+APPORT = (("IronIngot", 200), ("SiliconIngot", 200), ("PentaxidCrystal", 50))
 
 
 def cle_donjon(d: dict) -> str:
@@ -284,9 +318,12 @@ def _vagues_de(d: dict) -> list:
     return out + [d["boss"]] if d["boss"] is not None else out
 
 
-def _spawn(faction, classes, kills, op="SpawnEnemy") -> list:
-    """Lignes de spawn d'une vague : le DOUBLE des kills, une ligne par classe."""
-    n = -(-(2 * kills) // len(classes))
+def _spawn(faction, classes, kills, op="SpawnEnemy", mult=2) -> list:
+    """Lignes de spawn d'une vague : `mult` fois les kills, une ligne par
+    classe. `mult=2` par defaut ; la contre-offensive d'une capitale passe a
+    4 (16 drones pour 4 a abattre) : des vaisseaux TIERS les descendent et la
+    tache ne compte que les kills du joueur (vecu 29/11, 30/11)."""
+    n = -(-(mult * kills) // len(classes))
     if op == "SpawnDrone":
         return [f"SpawnDrone: {n}; {c}; NearPlayer; dummy; {faction};false;false"
                 for c in classes]
@@ -411,21 +448,81 @@ def build_capitale(cap: dict, suivant: str, rang: str, e):
             e, cle + "_A3", cle + "_D3", "SubjectKilled", [("Names", [DRONE])],
             CONTRE, "norm;20|" + cle + "_OK3")],
             ops=("OnActivatePlayfieldOps",
-                 _spawn(tenu, (DRONE,), CONTRE, op="SpawnDrone"))),
+                 _spawn(tenu, (DRONE,), CONTRE, op="SpawnDrone",
+                        mult=cap.get("contre", CONTRE_MULT)))),
     ]
     c.children.append(taches)
-    return _finir(c, e, cle, (), 5000, 300)
+    return _finir(c, e, cle, (), cap.get("credits", 5000), 300)
 
 
 def build_finale(e):
     cle = CLE_FINALE
-    c = _chapitre(e, cle, GROUPE_FIN, "WhenRewarded")
+    c = _chapitre(e, cle, GROUPE_FIN, "WhenRewarded", CLE_SOL[0])
     taches = e("Tasks", "", "    ")
     taches.children.append(ff._tache(e, cle + "_T1", [ff._action(
         e, cle + "_A1", cle + "_D1", "WaitAction", [], 1,
         "norm;20|" + cle + "_OK1")]))
     c.children.append(taches)
     return _finir(c, e, cle, FINALE["loot"], FINALE["credits"], FINALE["rep"])
+
+
+def _tache_livraison(e, cle, rang, item, n):
+    """Posseder N puis les PRELEVER (idiome du contrat de Livraison : le
+    check regarde l'inventaire, l'op negative le vide a la fin de la tache)."""
+    return ff._tache(e, cle + "_T" + rang, [ff._action(
+        e, cle + "_A" + rang, cle + "_D" + rang, "InventoryContainsCountOfItem",
+        [("Names", ["Player"]), ("Types", [item])], n,
+        "norm;20|" + cle + "_OK" + rang)],
+        ops=("OnCompletePlayerOps", ["InventoryOp: %s#-%d#0#0" % (item, n)]))
+
+
+def build_sol_arc(e) -> list:
+    """Les 5 chapitres de l'arc, chaines de la finale a l'epilogue."""
+    c1, c2, c3, c4, c5 = CLE_SOL
+    out = []
+    c = _chapitre(e, c1, GROUPE_FIN, "WhenRewarded", c2)
+    t = e("Tasks", "", "    ")
+    t.children += [
+        _tache_voyage(e, c1, "Sol-Lune"),
+        ff._tache(e, c1 + "_T1", [ff._action(
+            e, c1 + "_A1", c1 + "_D1", "BlocksPlaced",
+            [("Types", ["LandClaimDevice"])], 1, "norm;20|" + c1 + "_OK1")]),
+    ]
+    c.children.append(t)
+    out.append(_finir(c, e, c1, (), 3000, 100))
+
+    c = _chapitre(e, c2, GROUPE_FIN, "WhenRewarded", c3)
+    t = e("Tasks", "", "    ")
+    t.children.append(_tache_voyage(e, c2, "Sol-Hub"))
+    t.children += [_tache_livraison(e, c2, str(i + 1), item, n)
+                   for i, (item, n) in enumerate(APPORT)]
+    c.children.append(t)
+    out.append(_finir(c, e, c2, (), 4000, 150))
+
+    c = _chapitre(e, c3, GROUPE_FIN, "WhenRewarded", c4)
+    t = e("Tasks", "", "    ")
+    t.children.append(ff._tache(e, c3 + "_T1", [ff._action(
+        e, c3 + "_A1", c3 + "_D1", "ItemsCrafted",
+        [("Names", ["ConstructorT2"]), ("Types", [COEUR])], 1,
+        "norm;20|" + c3 + "_OK1")]))
+    c.children.append(t)
+    out.append(_finir(c, e, c3, (), 2000, 50))
+
+    c = _chapitre(e, c4, GROUPE_FIN, "WhenRewarded", c5)
+    t = e("Tasks", "", "    ")
+    t.children += [_tache_voyage(e, c4, "Sol-Terre"),
+                   _tache_livraison(e, c4, "1", COEUR, 1)]
+    c.children.append(t)
+    out.append(_finir(c, e, c4, (), 8000, 300))
+
+    c = _chapitre(e, c5, GROUPE_FIN, "WhenRewarded")
+    t = e("Tasks", "", "    ")
+    t.children.append(ff._tache(e, c5 + "_T1", [ff._action(
+        e, c5 + "_A1", c5 + "_D1", "WaitAction", [], 120,
+        "norm;20|" + c5 + "_OK1")]))
+    c.children.append(t)
+    out.append(_finir(c, e, c5, (), 15000, 1000))
+    return out
 
 
 def textes() -> list:
@@ -456,10 +553,20 @@ def textes() -> list:
         t += [(cle, f"Dungeon: {titre_en} ({niv_en})",
                f"Donjon : {titre_fr} ({niv_fr})"),
               (cle + "_D",
-               f"{pitch_en} Where: {pf}, at {site_en}. Loot: {but_en}. "
-               f"Once a week.",
-               f"{pitch_fr} Où : {pf}, sur {site_fr}. Butin : {but_fr}. "
-               f"Une fois par semaine."),
+               f"{pitch_en}\n\n[b]What to do[/b]\n"
+               f"- Fly to {pf} and follow the PDA guide to {site_en}.\n"
+               f"- Get within 400 m: that is where the garrison shows up.\n"
+               f"- Clear the {len(vagues)} waves"
+               + (", then bring down the guardian.\n" if d["boss"] else ".\n")
+               + f"Loot: {but_en}. The site resets once a week.",
+               f"{pitch_fr}\n\n[b]Ce qu'il faut faire[/b]\n"
+               f"- Rejoins {pf} et suis le guide du PDA jusqu'à {site_fr}.\n"
+               f"- Approche à moins de 400 m : c'est là que la garnison "
+               f"apparaît.\n"
+               f"- Nettoie les {len(vagues)} vagues"
+               + (", puis abats le gardien.\n" if d["boss"] else ".\n")
+               + f"Butin : {but_fr}. Le site se réinitialise une fois par "
+                 f"semaine."),
               (cle + "_T1", f"Reach {site_en}", f"Atteindre {site_fr}"),
               (cle + "_A1", "Follow the PDA guide to the site",
                "Suivre le guide du PDA jusqu'au site"),
@@ -501,10 +608,22 @@ def textes() -> list:
         total = sum(n for _f, _cs, n in ev["vagues"])
         t += [(cle, f"Event: {titre_en}", f"Événement : {titre_fr}"),
               (cle + "_D",
-               f"{pitch_en} Where: {pf}. Activating the alert calls the "
-               f"attackers to you.",
-               f"{pitch_fr} Où : {pf}. Activer l'alerte appelle les "
-               f"assaillants sur toi."),
+               f"{pitch_en}\n\n[b]What to do[/b]\n"
+               f"- Fly to {pf}.\n"
+               + (f"- Follow the PDA guide to {ev['site_nom'][0]} and get "
+                  f"within 400 m.\n" if ev["site"] else
+                  "- Accept the alert: the attackers come to you.\n")
+               + f"- Shoot down {total} drones.\n"
+                 f"The UCH pays the salvage. The alert returns after "
+                 f"{ev['delai'] // 1440} days.",
+               f"{pitch_fr}\n\n[b]Ce qu'il faut faire[/b]\n"
+               f"- Rejoins {pf}.\n"
+               + (f"- Suis le guide du PDA jusqu'à {ev['site_nom'][1]} et "
+                  f"approche à moins de 400 m.\n" if ev["site"] else
+                  "- Accepte l'alerte : les assaillants viennent à toi.\n")
+               + f"- Abats {total} drones.\n"
+                 f"L'UCH paie la récupération. L'alerte revient après "
+                 f"{ev['delai'] // 1440} jours."),
               (cle + "_R", *ev["radio"]),
               (cle + "_V_T", "Repel the attackers", "Repousser les assaillants"),
               (cle + "_V_A", f"Shoot down {total} drones", f"Abattre {total} drones"),
@@ -534,15 +653,26 @@ def textes() -> list:
         enjeu_en, enjeu_fr = cap["enjeu"]
         t += [(cle, f"Capital {i} of {n}: {titre_en}", f"Capitale {i} sur {n} : {titre_fr}"),
               (cle + "_D",
-               f"{pf} is the {tenu} home world. At stake: {enjeu_en}. Take "
-               f"{site_en}, and their grip on the galaxy breaks a little more. "
+               f"{pf} is the {tenu} home world. At stake: {enjeu_en}.\n\n"
+               f"[b]What to do[/b]\n"
+               f"- Fly to {pf} and follow the PDA guide to {site_en}.\n"
+               f"- Destroy the target at the heart of the site.\n"
+               f"- Hold the position: they counter-attack at once "
+               f"({CONTRE} drones to bring down).\n"
                + ("One more, and the UCH keeps its word." if i == n else
-                  "Each capital taken reveals the next."),
-               f"{pf} est le monde des {tenu}. Enjeu : {enjeu_fr}. Prends "
-               f"{site_fr}, et leur prise sur la galaxie se desserre un peu "
-               f"plus. "
+                  "Each capital taken reveals the next.")
+               + " They respawn: the capture is a campaign success, not a "
+                 "change of the world.",
+               f"{pf} est le monde des {tenu}. Enjeu : {enjeu_fr}.\n\n"
+               f"[b]Ce qu'il faut faire[/b]\n"
+               f"- Rejoins {pf} et suis le guide du PDA jusqu'à {site_fr}.\n"
+               f"- Détruis l'objectif au cœur du site.\n"
+               f"- Tiens la position : ils contre-attaquent aussitôt "
+               f"({CONTRE} drones à abattre).\n"
                + ("Chaque capitale prise révèle la suivante." if i < n else
-                  "Une de plus, et l'UCH tient parole."))] + voyage(cle, pf) + [
+                  "Une de plus, et l'UCH tient parole.")
+               + " Elles réapparaissent : la prise est un succès de campagne, "
+                 "pas un changement du monde.")] + voyage(cle, pf) + [
             (cle + "_T1", f"Locate {site_en}", f"Localiser {site_fr}"),
             (cle + "_A1", "Follow the PDA guide to the capital",
              "Suivre le guide du PDA jusqu'à la capitale"),
@@ -569,38 +699,225 @@ def textes() -> list:
     cle = CLE_FINALE
     t += [(cle, *FINALE["titre"]),
           (cle + "_D", "Three capitals have fallen. The UCH keeps its word: "
-                       "the first parts of the Frontier Warp Engine are yours.",
-           "Trois capitales sont tombées. L'UCH tient parole : les premières "
-           "pièces du Moteur Warp Frontier sont à toi."),
-          (cle + "_T1", "Receive the Engine parts (tick it yourself)",
-           "Réceptionner les pièces du Moteur (coche-le toi-même)"),
-          (cle + "_A1", "Receive the Engine parts", "Réceptionner les pièces du Moteur"),
-          (cle + "_D1", "An epic warp-drive upgrade kit, heavy armor, credits "
-                        "-- and the promise: one day, we will return.",
-           "Un kit d'upgrade épique pour moteur warp, une armure lourde, des "
-           "crédits -- et la promesse : un jour, nous rentrerons."),
-          (cle + "_OK1", "Parts received.", "Pièces reçues."),
+                       "the Frontier Warp Engine is yours.",
+           "Trois capitales sont tombées. L'UCH tient parole : le Moteur "
+           "Warp Frontier est à toi."),
+          (cle + "_T1", "Receive the Engine (tick it yourself)",
+           "Réceptionner le Moteur (coche-le toi-même)"),
+          (cle + "_A1", "Receive the Engine", "Réceptionner le Moteur"),
+          (cle + "_D1", "A warp engine with 2 000 light years of range, heavy "
+                        "armor, credits. Fit it to the capital vessel: Sol is "
+                        "out of reach of every other drive.",
+           "Un moteur warp de 2 000 années-lumière, une armure lourde, "
+           "des crédits. Monte-le sur le vaisseau capital : le Sol est "
+           "hors de portée de tout autre moteur."),
+          (cle + "_OK1", "Engine received.", "Moteur reçu."),
           (cle + "_OK", "Protocol Phoenix: the Engine is underway. One day, "
                         "we will return.",
            "Protocole Phénix : le Moteur est en marche. Un jour, nous "
            "rentrerons.")]
+    c1, c2, c3, c4, c5 = CLE_SOL
+    t += [
+        (c1, "Rebuild: the Phoenix Base", "Reconstruction : la Base Phénix"),
+        (c1 + "_D",
+         "The Moon is silent, nothing lives there -- and nothing will contest"
+         " it. This is the Phoenix Base: the first foothold of the"
+         " reconstruction.\n\n[b]What to do[/b]\n"
+         "- Fly to Sol-Lune (in-system warp, no hostiles).\n"
+         "- Place a [b]Land Claim Device[/b] on the ground: that single block"
+         " makes the ground yours and opens the rest of the chain.",
+         "La Lune est silencieuse, rien n'y vit -- et rien ne viendra te la"
+         " disputer. C'est la Base Phénix : le premier appui de la"
+         " reconstruction.\n\n[b]Ce qu'il faut faire[/b]\n"
+         "- Rejoins Sol-Lune (warp intra-système, aucun hostile).\n"
+         "- Pose un [b]module de propriété[/b] au sol : ce seul bloc te donne"
+         " le terrain et ouvre la suite de la chaîne."),
+        (c1 + "_T0", "Travel to Sol-Lune", "Aller sur Sol-Lune"),
+        (c1 + "_A0", "Travel to Sol-Lune", "Aller sur Sol-Lune"),
+        (c1 + "_D0",
+         "Sol-Lune, the moon of Terra: the only quiet place of the system.\n"
+         "Select it on the map and warp -- it is a short in-system jump.",
+         "Sol-Lune, la lune de la Terre : le seul endroit tranquille du"
+         " système.\nSélectionne-la sur la carte et warpe -- c'est un saut"
+         " court, à l'intérieur du système."),
+        (c1 + "_OK0", "Sol-Lune reached.", "Sol-Lune atteinte."),
+        (c1 + "_T1", "Plant a land claim device", "Poser un module de propriété"),
+        (c1 + "_A1", "Plant a land claim device", "Poser un module de propriété"),
+        (c1 + "_D1",
+         "Place a land claim device on the Moon: this is the Phoenix Base.\n"
+         "Craft one in a constructor if you have none (electronics + plastic),"
+         " place it on flat ground, and the ground is yours.",
+         "Pose un module de propriété sur la Lune : c'est la Base Phénix.\n"
+         "Fabriques-en un au constructeur si tu n'en as pas (électronique +"
+         " plastique), pose-le sur un sol plat, et le terrain est à toi."),
+        (c1 + "_OK1", "The Phoenix Base exists.", "La Base Phénix existe."),
+        (c2, "Harvest: the system's resources",
+         "Récolter : les ressources du système"),
+        (c2 + "_D",
+         "The Hub docks are empty and the works need metal. Bring what the"
+         " system gives -- the belt, Mars and Europa are your quarries."
+         "\n\n[b]What to do[/b]\n"
+         "- Mine [b]iron[/b] and [b]silicon[/b] (Mars, the Moon) and"
+         " [b]pentaxid[/b] (Europan ice).\n"
+         "- Fly to [b]Sol-Hub[/b] and deliver: 200 iron, 200 silicon, 50"
+         " pentaxid. Each delivery is taken from your inventory when the task"
+         " completes.",
+         "Les docks du Hub sont vides et le chantier a besoin de métal."
+         " Apporte ce que le système donne -- la ceinture, Mars et Europa"
+         " sont tes carrières.\n\n[b]Ce qu'il faut faire[/b]\n"
+         "- Mine le [b]fer[/b] et le [b]silicium[/b] (Mars, la Lune) et le"
+         " [b]pentaxid[/b] (glace d'Europa).\n"
+         "- Rejoins [b]Sol-Hub[/b] et livre : 200 fer, 200 silicium, 50"
+         " pentaxid. Chaque livraison est prélevée de ton inventaire à la fin"
+         " de la tâche."),
+        (c2 + "_T0", "Travel to Sol-Hub", "Aller sur Sol-Hub"),
+        (c2 + "_A0", "Travel to Sol-Hub", "Aller sur Sol-Hub"),
+        (c2 + "_D0",
+         "Sol-Hub, the reception station of the system -- it is marked on the"
+         " system map. Park nearby and open the cargo hold.",
+         "Sol-Hub, la station d'accueil du système -- elle est marquée sur la"
+         " carte du système. Gare-toi à proximité et ouvre ta soute."),
+        (c2 + "_OK0", "Sol-Hub reached.", "Sol-Hub atteinte."),
+        (c2 + "_T1", "Deliver iron (200)", "Livrer le fer (200)"),
+        (c2 + "_A1", "Deliver iron (200)", "Livrer le fer (200)"),
+        (c2 + "_D1",
+         "200 iron ingots, smelted from the red rocks of Mars. The Hub counts"
+         " them in your inventory, then takes them.",
+         "200 lingots de fer, fondus à partir des roches rouges de Mars. Le"
+         " Hub les compte dans ton inventaire, puis les prend."),
+        (c2 + "_OK1", "Iron delivered.", "Fer livré."),
+        (c2 + "_T2", "Deliver silicon (200)", "Livrer le silicium (200)"),
+        (c2 + "_A2", "Deliver silicon (200)", "Livrer le silicium (200)"),
+        (c2 + "_D2",
+         "200 silicon ingots: the glass, the boards, the whole reconstruction"
+         " needs it.",
+         "200 lingots de silicium : le verre, les cartes, toute la"
+         " reconstruction en a besoin."),
+        (c2 + "_OK2", "Silicon delivered.", "Silicium livré."),
+        (c2 + "_T3", "Deliver pentaxid (50)", "Livrer le pentaxid (50)"),
+        (c2 + "_A3", "Deliver pentaxid (50)", "Livrer le pentaxid (50)"),
+        (c2 + "_D3",
+         "50 pentaxid crystals, mined in the Europan ice. They are the fuel of"
+         " every warp drive -- and of the Core.",
+         "50 cristaux de pentaxid, extraits de la glace d'Europa. C'est le"
+         " carburant de tout moteur warp -- et du Cœur."),
+        (c2 + "_OK3", "Pentaxid delivered.", "Pentaxid livré."),
+        (c3, "Purify: forge the Phoenix Core",
+         "Purifier : forger le Cœur Phénix"),
+        (c3 + "_D",
+         "All the materials are in. The Core is not a part you find -- it is"
+         " the one thing we know how to build.\n\n[b]What to do[/b]\n"
+         "- Use an [b]Advanced Constructor[/b].\n"
+         "- Craft [b]1 Phoenix Core[/b]: 10 EnergyMatrix, 40 Oscillator, 100"
+         " pentaxid, 20 AncientRelics, 20 zascosium, 20 sathium, 2 Frontier"
+         " licences (level 21, Frontier tab).",
+         "Toute la matière est là. Le Cœur n'est pas une pièce qu'on trouve --"
+         " c'est la seule chose que nous savons construire."
+         "\n\n[b]Ce qu'il faut faire[/b]\n"
+         "- Utilise un [b]constructeur avancé[/b].\n"
+         "- Fabrique [b]1 Cœur Phénix[/b] : 10 EnergyMatrix, 40 Oscillator,"
+         " 100 pentaxid, 20 reliques anciennes, 20 zascosium, 20 sathium,"
+         " 2 licences Frontier (niveau 21, onglet Frontier)."),
+        (c3 + "_T1", "Craft the Phoenix Core", "Fabriquer le Cœur Phénix"),
+        (c3 + "_A1", "Craft the Phoenix Core", "Fabriquer le Cœur Phénix"),
+        (c3 + "_D1",
+         "Open the Advanced Constructor, find the Core in the Frontier tab and"
+         " craft it. The task validates at the craft, wherever you are.",
+         "Ouvre le constructeur avancé, trouve le Cœur dans l'onglet Frontier"
+         " et fabrique-le. La tâche se valide au craft, où que tu sois."),
+        (c3 + "_OK1", "The Core is forged.", "Le Cœur est forgé."),
+        (c4, "Bring it back: Terra", "Ramener : la Terre"),
+        (c4 + "_D",
+         "Terra burns, but the core can silence it. Fly into the atmosphere"
+         " and drop it where the planet can take it.\n\n"
+         "[b]What to do[/b]\n"
+         "- Fly to [b]Sol-Terra[/b] (the atmosphere burns hulls -- do not"
+         " linger).\n"
+         "- Drop the [b]Phoenix Core[/b]: the task removes it from your"
+         " inventory on completion.",
+         "La Terre brûle, mais le cœur peut l'apaiser. Entre dans l'atmosphère"
+         " et dépose-le là où la planète peut le recevoir.\n\n"
+         "[b]Ce qu'il faut faire[/b]\n"
+         "- Rejoins [b]Sol-Terre[/b] (l'atmosphère brûle les coques -- ne"
+         " t'attarde pas).\n"
+         "- Dépose le [b]Cœur Phénix[/b] : la tâche le retire de ton inventaire"
+         " à la fin."),
+        (c4 + "_T0", "Travel to Sol-Terra", "Aller sur Sol-Terre"),
+        (c4 + "_A0", "Travel to Sol-Terra", "Aller sur Sol-Terre"),
+        (c4 + "_D0",
+         "Sol-Terra is the burning world of the system: pick it on the map,"
+         " warp, and do not stay in the upper atmosphere longer than needed.",
+         "Sol-Terre est le monde en fusion du système : choisis-la sur la"
+         " carte, warpe, et ne reste pas dans la haute atmosphère plus que"
+         " nécessaire."),
+        (c4 + "_OK0", "Sol-Terra reached.", "Sol-Terre atteinte."),
+        (c4 + "_T1", "Drop the Phoenix Core", "Déposer le Cœur Phénix"),
+        (c4 + "_A1", "Drop the Phoenix Core", "Déposer le Cœur Phénix"),
+        (c4 + "_D1",
+         "The Core has to leave your inventory here, where the planet can take"
+         " it. One item, one task, and the sky starts to change.",
+         "Le Cœur doit quitter ton inventaire ici, là où la planète peut le"
+         " recevoir. Un objet, une tâche, et le ciel commence à changer."),
+        (c4 + "_OK1", "The Core is down.", "Le Cœur est déposé."),
+        (c5, "Epilogue: the quiet world", "Épilogue : le monde apaisé"),
+        (c5 + "_D",
+         "The first light since 2027. The clouds break, the oceans stop"
+         " boiling -- and nobody is left to tell you what comes next.\n\n"
+         "[b]What to do[/b]\n"
+         "- Stay on Sol-Terra and watch for two minutes.\n"
+         "- That is all: the campaign ends here, the sandbox continues.",
+         "La première lumière depuis 2027. Les nuages se déchirent, les océans"
+         " cessent de bouillir -- et personne n'est là pour te dire la suite."
+         "\n\n[b]Ce qu'il faut faire[/b]\n"
+         "- Reste sur Sol-Terre et regarde deux minutes.\n"
+         "- C'est tout : la campagne s'arrête ici, le bac à sable continue."),
+        (c5 + "_T1", "Watch the sky clear (2 min)",
+         "Regarder le ciel se lever (2 min)"),
+        (c5 + "_A1", "Watch the sky clear (2 min)",
+         "Regarder le ciel se lever (2 min)"),
+        (c5 + "_D1",
+         "Two minutes. That is all it takes for the clouds to break. Stay, and"
+         " look at what you paid for.",
+         "Deux minutes. C'est tout ce qu'il faut pour que les nuages se"
+         " déchirent. Reste, et regarde ce que tu as payé pour ça."),
+        (c5 + "_OK1", "The sky is clear.", "Le ciel est dégagé."),
+        (c5 + "_OK", "Protocol Phoenix: complete. Terra lives again.",
+         "Protocole Phénix : accompli. La Terre revit."),
+    ]
+
     return t
 
 
 def build_tous(e) -> list:
-    """Les 11 chapitres, dans l'ordre d'affichage."""
+    """Les 16 chapitres, dans l'ordre d'affichage."""
     cles_fin = [cle_capitale(c) for c in CAPITALES]
     return ([build_donjon(d, e) for d in DONJONS]
             + [build_evenement(ev, e) for ev in EVENEMENTS]
             + [build_capitale(cap, cles_fin[i + 1] if i + 1 < len(cles_fin)
                               else CLE_FINALE, str(i + 1), e)
                for i, cap in enumerate(CAPITALES)]
-            + [build_finale(e)])
+            + [build_finale(e)] + build_sol_arc(e))
 
 
 def cles_chapitres() -> set:
     return ({cle_donjon(d) for d in DONJONS} | {cle_event(ev) for ev in EVENEMENTS}
-            | {cle_capitale(c) for c in CAPITALES} | {CLE_FINALE})
+            | {cle_capitale(c) for c in CAPITALES} | {CLE_FINALE} | set(CLE_SOL))
+
+
+def aux_sans_ancre(texte: str, groupe: str) -> bool:
+    """Vrai si `groupe` est declare `IsAuxPOI: True` sans qu'aucun autre POI
+    du playfield ne le liste dans `AuxiliaryPOIs: [...]`.
+
+    Un POI auxiliaire nait AUTOUR d'un POI qui le cite : sans ancre il n'est
+    JAMAIS pose, quelle que soit la graine, et un `NearPoi:` sur son nom n'a
+    donc aucun marqueur (vecu 30/11 sur `ZiraxDefense`, chapitre Zeyhines :
+    le yaml le declare, le monde ne le contient pas)."""
+    for bloc in re.split(r"(?m)^\s*-\s*GroupName:\s*", texte)[1:]:
+        if bloc.split("\n", 1)[0].strip() != groupe:
+            continue
+        return ("IsAuxPOI: True" in bloc and not re.search(
+            rf"AuxiliaryPOIs:\s*\[[^\]]*\b{re.escape(groupe)}\b", texte))
+    return False
 
 
 def cibles_manquantes(scenario: Path) -> list:
@@ -615,11 +932,15 @@ def cibles_manquantes(scenario: Path) -> list:
         p = ecf / nom
         return p.read_text("utf-8", errors="replace") if p.is_file() else ""
     entites, items, factions = lu("EClassConfig.ecf"), lu("ItemsConfig.ecf"), lu("Factions.ecf")
+    blocks = lu("BlocksConfig.ecf")
     # (playfield affiche, dossier, groupe POI) : une LISTE -- deux specs
     # peuvent partager un playfield avec des sites differents (Nomad Moon).
     sites = ([(d["pf"], d["dossier"], d["site"]) for d in DONJONS]
              + [(ev["pf"], ev["dossier"], ev["site"]) for ev in EVENEMENTS]
-             + [(c["pf"], c["dossier"], c["site"]) for c in CAPITALES])
+             + [(c["pf"], c["dossier"], c["site"]) for c in CAPITALES]
+             # arc « Reconstruction » : sans POI, seuls les playfields du
+             # systeme Sol cache sont verifiables
+             + [(pf, dossier, "") for pf, dossier in SOL_PFS])
     lus_p = {}
     for pf, dossier, site in sites:
         if not re.search(rf"\b{re.escape(pf)}\s*,\s*{re.escape(dossier)}\b", carte):
@@ -631,6 +952,10 @@ def cibles_manquantes(scenario: Path) -> list:
                 for p in sorted(dossier_p.glob("*.yaml"))) if dossier_p.is_dir() else ""
         if site and f"GroupName: {site}" not in lus_p[dossier]:
             problemes.append(f"groupe de POI introuvable dans {dossier} : {site}")
+        elif site and aux_sans_ancre(lus_p[dossier], site):
+            problemes.append(
+                f"POI auxiliaire sans ancre -- jamais pose dans aucune partie : "
+                f"{site} ({dossier})")
     classes = {DRONE, "DroneSmallFast01Rocket"}
     for d in DONJONS:
         for _f, cs, _n, _lab in _vagues_de(d):
@@ -644,9 +969,15 @@ def cibles_manquantes(scenario: Path) -> list:
     butin = {i for d in DONJONS for i, _n in d["loot"]}
     butin |= {i for ev in EVENEMENTS for i, _n in ev["loot"]}
     butin |= {i for i, _n in FINALE["loot"]} | {"MoneyCard"}
+    # l'arc exige son objet de quete (fabrique par le joueur, jamais en loot)
+    if not re.search(rf"\{{ \+Item Id: \d+, Name: {COEUR}\b", items):
+        problemes.append(f"objet de l'arc absent de ItemsConfig.ecf : {COEUR}")
     for i in sorted(butin):
-        if not re.search(rf"\{{ \+Item Id: \d+, Name: {re.escape(i)}\b", items):
-            problemes.append(f"objet inconnu de ItemsConfig.ecf : {i}")
+        # Un BLOC est un objet d'inventaire valide : 13 recompenses PDA de la
+        # vanille citent un nom de bloc (ConstructorT2, TeleporterBA...).
+        if not (re.search(rf"\{{ \+Item Id: \d+, Name: {re.escape(i)}\b", items)
+                or re.search(rf"\{{ \+Block Id: \d+, Name: {re.escape(i)}\b", blocks)):
+            problemes.append(f"objet inconnu de ItemsConfig.ecf/BlocksConfig.ecf : {i}")
     factions_vues = {f for d in DONJONS for f, _cs, _n, _lab in _vagues_de(d)}
     factions_vues |= {f for ev in EVENEMENTS for f, _cs, _n in ev["vagues"]}
     factions_vues |= {c["tenu"] for c in CAPITALES} | {"UCH"}

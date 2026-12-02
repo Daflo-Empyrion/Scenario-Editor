@@ -567,6 +567,11 @@ def _spawn_entries() -> list:
 # Playfields exclus du périmètre automatique (tous les `PlayfieldType:
 # Planet` sont pris par défaut). Utile pour écarter un cas cassé.
 CONFLICT_SKIP: set = set()
+# Système Sol (arc Reconstruction de la Terre) : système SÛR par conception
+# (aucun POI hostile, `DroneProb: 0`, `BaseAttackCount: 0`, gisements dans
+# le sol). Les passes de conflit y ajoutaient bases/drones et retiraient
+# les gisements (vécu 01/12 : 29 playfields vidés) : exclus par préfixe.
+CONFLICT_SKIP_PREFIXES: tuple = ("Sol_",)
 
 
 def _surface_yaml(scenario: Path, name: str) -> Path:
@@ -585,6 +590,8 @@ def conflict_playfields(scenario: Path) -> list:
     for pfdir in sorted((scenario / "Playfields").glob("*")):
         name = pfdir.name
         if not pfdir.is_dir() or name.startswith(("+", ".")):
+            continue
+        if name.startswith(CONFLICT_SKIP_PREFIXES):
             continue
         path = _surface_yaml(scenario, name)
         if ".bak" in path.name or not path.is_file():

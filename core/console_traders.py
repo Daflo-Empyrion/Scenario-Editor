@@ -39,7 +39,9 @@ except ImportError:      # package autonome (dist/console_commerce)
     from fsutil import atomic_write_text
 
 MARKER = '# ===== Console commerçante Frontier-FR (14/11) ====='
-LICENCE_PRICE = 1_000_000   # prix d'une licence chez le commerçant
+LICENCE_PRICE = 250_000     # prix d'une licence chez le commerçant
+# (audit 01/12 : 1 M supposait une economie de millions que le
+# scenario ne produit pas ; 250 k reste le plus gros achat courant)
 BUDGET_CYCLE = 500_000      # crédits achetables par cycle de reapro (T1)
 BUDGET_CYCLE2 = 5_000_000   # idem T2 (x10)
 # T3 : plafond de credits ILLIMITE en pratique (1 milliard par cycle : les
@@ -89,9 +91,11 @@ PRIVE_REP = 24001
 PRIVE = (
     ('15mmBulletT2', 200, 6000),
     ('SciFiCannonPlasmaCharge', 100, 9000),
-    ('FrontierCombatArmorHeavy', 1, 45000),
-    ('DetectorCVEpicUpgradeKit', 1, 30000),
-    ('DrillEpic', 1, 25000),
+    # Audit 01/12 : les trois pieces hautes etaient au-dessus du butin
+    # d'evenement (une armure epique se gagne) ; baisse pour rester un achat.
+    ('FrontierCombatArmorHeavy', 1, 25000),
+    ('DetectorCVEpicUpgradeKit', 1, 18000),
+    ('DrillEpic', 1, 15000),
 )
 
 

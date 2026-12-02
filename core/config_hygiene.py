@@ -1010,6 +1010,57 @@ def scan_poi_keys(scenario: Path) -> list:
     return out
 
 
+# Cles de NIVEAU RACINE admises dans un `playfield.yaml` (format legacy
+# PlayfieldYamlData) : releve exhaustif sur le corpus 1.20 (166 fichiers :
+# scenarios vanille + Frontier). Une cle inconnue fait echouer le
+# deserialiseur YamlDotNet -> « Could not load <playfield>: the game will not
+# start correctly » + « unknown playfield type Undefined » (vecu 30/11 :
+# `Resources:` recopie du format space_dynamic dans un playfield.yaml legacy).
+_PLAYFIELD_YAML_KEYS = frozenset("""
+AllowBA AllowBlueprintBA AllowBlueprintCV AllowBlueprintHV AllowBlueprintSV
+AllowCV AllowHV AllowMaxCPUTierBA AllowMaxCPUTierCV AllowMaxCPUTierHV
+AllowMaxCPUTierSV AllowSV AsteroidResources AtmosphereBreathable
+AtmosphereColor AtmosphereDensity AtmosphereEnabled AtmosphereFog
+AtmosphereO2 AtmosphereParams BaseAttackCount BaseLevel Biome
+BiomeStampTries BiomeTextureReplacements Build ChunkProviderId
+CloudsBrightness CloudsDensity CloudsHorizonColor CloudsNightHorizonColor
+CloudsNightZenithColor CloudsOpacity CloudsSharpness CloudsZenithColor
+CreatureSpawning DayLength DayLightIntensity DayShadowStrength Description
+Difficulty DroneBaseSetup DroneSpawning Emissive FixedResources
+FogCloudIntensity FogColor FogIntensity FogStartDistance Gravity
+GroundFogHeight GroundFogIntensity GroundShapes HumidityHeightFac
+HumidityMasks HumidityMinMax HumidityNoiseFac IndestructibleTerrain Instance
+IsOrbitPlayfield LandClaimZone LandWaterRatio LegacyBiome LightHorizonColor
+LightZenithColor LocalEffect MainBiome Moons Music Nebula NightLightColor
+NightLightIntensity NightShadowStrength OrbitUsesLightColor POIs PdaReferral
+PfServerWeight PlanetAxis PlanetClass PlanetRotAxis PlanetSize PlanetType
+PlayfieldLevel PlayfieldType Presets PvP Radiation RandomDroneBase
+RandomPOIs RandomResources RealRadius RestrictToOrigin ScaledRadius SeaLevel
+Seed SkyColor SkyHorizonColor Sovereignty SpawnRateZones SpawnZones
+SpecialEffectsGlobal SpecialEffectsLocal Stars SubBiomes SunFlare
+Temperature TemperatureDay TemperatureGradientRange TemperatureHeightRange
+TemperatureMasks TemperatureMinMax TemperatureNight TemperatureNoiseFac
+Terrain TerrainHeightMapMax TerrainLevel TroopsTransportContent UseFixed
+UseRandom Water WindSpeed WorldName
+""".split())
+
+
+def scan_playfield_legacy_keys(scenario: Path) -> list:
+    """[(fichier, ligne, cle)] des cles de niveau RACINE inconnues d'un
+    `playfield.yaml` legacy : le playfield NE CHARGE PAS et le jeu refuse de
+    demarrer (« the game will not start correctly »), sans que `yamlcheck` ni
+    les scans de cles POI ne voient rien (la syntaxe est valide, la cle est
+    seulement absente du type PlayfieldYamlData)."""
+    root = Path(scenario)
+    out = []
+    for path in sorted((root / "Playfields").glob("*/playfield.yaml")):
+        for i, ligne in enumerate(read_text_raw(path)[0].splitlines(), 1):
+            m = re.match(r"^([A-Za-z][A-Za-z0-9_]*):", ligne)
+            if m and m.group(1) not in _PLAYFIELD_YAML_KEYS:
+                out.append((str(path.relative_to(root)), i, m.group(1)))
+    return out
+
+
 _PDA_TASK_KEYS = None      # rempli depuis le schema PDA (une seule source)
 
 
@@ -1934,3 +1985,40 @@ def scan_decon_cycles(scenario: Path) -> list:
         dfs(n, [])
     return [(c,) for c in cycles]
 
+
+
+def scan_lootgroup_param1_float(scenario: Path) -> list:
+    """[(fichier, ligne, groupe, item)] : `Item_N:` d'un LootGroup dont
+    `param1` est un DECIMAL.
+
+    Vecu 02/12 (crash client) : dans un CONTENEUR, `param1` est la
+    probabilite (0..1, decimal) et `param2` la quantite ; dans un LOTGROUP,
+    c'est l'INVERSE — `param1` = quantite (entier ou "min,max"), `param2` =
+    probabilite. Des lors que param1 vaut `0.50`, le chargeur leve
+    « Parsing int error '0.50' », abandonne le groupe, puis le conteneur qui
+    le cite leve « Missing lootgroup 'X' in container N » et la structure
+    qui contient ce conteneur finit en NullReferenceException dans
+    ActivityManager.createTileEntity.
+    """
+    root = Path(scenario)
+    path = root / "Content" / "Configuration" / "LootGroups.ecf"
+    if not path.is_file():
+        return []
+    out = []
+    groupe = None
+    for i, ligne in enumerate(
+            read_text_raw(path)[0].splitlines(), 1):
+        m = re.match(r"\{\s*\+?LootGroup\s+Name:\s*(\S+)", ligne)
+        if m:
+            groupe = m.group(1)
+            continue
+        if ligne.startswith("}"):
+            groupe = None
+            continue
+        if groupe is None:
+            continue
+        m = re.match(r"\s*Item_\d+:\s*([^,]+),\s*param1:\s*([^,]+)", ligne)
+        if m and "." in m.group(2):
+            out.append((str(path.relative_to(root)), i, groupe,
+                        m.group(1).strip()))
+    return out

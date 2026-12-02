@@ -400,7 +400,10 @@ def build_offensive(s: dict, e):
     c.children.append(_recompenses(e, 300, 30))
     repeat = e("RepeatConditions", "", "    ")
     repeat.children += [e("NumRepeats", "999", "      "),
-                        e("Delay", "0", "      "),
+                        # Audit 01/12 : Delay 0 faisait de l'offensive un
+                        # farm infini (30 rep / 5 min). 120 min de jeu =
+                        # 2 h de reprise, la plus grosse boucle du jeu.
+                        e("Delay", "120", "      "),
                         e("DelayAdd", "0", "      "),
                         e("NoReminder", "'true'", "      ")]
     c.children.append(repeat)

@@ -516,10 +516,21 @@ def _check_compound_subdesc(playfields_root: Path,
         if f.name.startswith('+'):
             continue
         lines = f.read_text(encoding="utf-8-sig", errors="replace").splitlines()
-        starts = [i for i, l in enumerate(lines) if entry.match(l)]
+        # Blocs d'ENTREE : un item `- ` court jusqu'au prochain item
+        # d'indentation EGALE OU INFERIEURE. Sans cela, une propriete
+        # imbriquee (`- Key: Music`) coupait le bloc avant `IsCompoundSubDesc`
+        # place apres `Properties:` (faux positif, vecu 02/12 sur
+        # NitrogenIce_Orbit : BAOGhyst declare mais signale 4 fois).
+        starts = [(i, len(m.group(1)))
+                  for i, l in enumerate(lines)
+                  if (m := entry.match(l))]
         subdescs: set[str] = set()
-        for k, s in enumerate(starts):
-            e = starts[k + 1] if k + 1 < len(starts) else len(lines)
+        for k, (s, ind) in enumerate(starts):
+            e = len(lines)
+            for s2, ind2 in starts[k + 1:]:
+                if ind2 <= ind:
+                    e = s2
+                    break
             block = lines[s:e]
             if any("IsCompoundSubDesc" in l for l in block):
                 for l in block:
@@ -906,6 +917,7 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                                      scan_sector_double_space,
                                      scan_pda_task_keys,
                                      scan_poi_keys,
+                                     scan_playfield_legacy_keys,
                                      scan_poi_comment_swallow,
                                      scan_space_poi_groups,
                                      scan_sun_warp_targets,
@@ -1247,6 +1259,24 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
             fix="retirer la cle, ou la mettre dans la section `Fixed:` si elle "
                 "n'existe qu'en POI fixe (Name, Prefab, Pos, Rot)"))
 
+    # Cle inconnue au niveau RACINE d'un playfield.yaml legacy : le type
+    # PlayfieldYamlData ne la connait pas, le playfield ne charge pas et le
+    # jeu refuse de demarrer (vecu 30/11 : `Resources:` recopie du format
+    # space_dynamic ; trouve par le boot du dedie, pas par le lint YAML).
+    legacy_cles = scan_playfield_legacy_keys(root)
+    if legacy_cles:
+        issues.append(LaunchIssue(
+            check="hygiene", path=legacy_cles[0][0], line=legacy_cles[0][1],
+            severity="error",
+            message=f"{len(legacy_cles)} cle(s) de niveau racine inconnue(s) "
+                    f"d'un playfield.yaml legacy "
+                    f"({', '.join(f'{c[0]}:{c[1]} {c[2]}' for c in legacy_cles[:3])}"
+                    f"{' ...' if len(legacy_cles) > 3 else ''}) : le playfield "
+                    f"NE CHARGE PAS (« the game will not start correctly »)",
+            fix="retirer la cle : PlayfieldYamlData ne connait que les cles du "
+                "corpus legacy (une cle du format space_dynamic comme "
+                "`Resources:` n'y a pas sa place)"))
+
     # Cle de niveau TACHE au niveau chapitre du PDA : le deserialiseur refuse
     # TOUT le fichier (aucune mission), sans crash (vecu 13/11).
     pda_cles = scan_pda_task_keys(root)
@@ -1350,7 +1380,7 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
     # Op de tache PDA laissee NUE (`- InventoryOp: X`) : l'item se lit comme un
     # mapping YAML, le YamlDotNet du jeu rejette TOUT le fichier (vecu 28/11 :
     # contrat de Livraison — prouve contre le jeu lui-meme, client 1.20).
-    from core.config_hygiene import scan_pda_ops_unquoted
+    from core.config_hygiene import scan_pda_ops_unquoted, scan_lootgroup_param1_float
     pda_ops = scan_pda_ops_unquoted(root)
     if pda_ops:
         issues.append(LaunchIssue(
@@ -1363,6 +1393,26 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                     f"PDA vide, plus aucune mission",
             fix="coter chaque op : `- 'Op: valeur'` (ou la replier en `>-`), "
                 "puis relancer `tools/prelaunch_check.py`"))
+
+    # LootGroup : `param1` = QUANTITE (entier), `param2` = probabilite. Un
+    # decimal en param1 (« 0.50 ») vient d'une ligne de CONTENEUR recopiee :
+    # le chargeur leve « Parsing int error », abandonne le groupe, le
+    # conteneur leve « Missing lootgroup », et la structure qui le contient
+    # finit en NRE (vecu 02/12 : crash client au chargement d'une partie).
+    float_params = scan_lootgroup_param1_float(root)
+    if float_params:
+        g = sorted({f[2] for f in float_params})
+        issues.append(LaunchIssue(
+            check="hygiene", path=float_params[0][0], line=float_params[0][1],
+            severity="error",
+            message=f"{len(float_params)} item(s) de LootGroup avec un "
+                    f"decimal en param1 ({', '.join(g[:4])}"
+                    f"{'...' if len(g) > 4 else ''}) : dans un LootGroup "
+                    f"`param1` est la QUANTITE (entier) et `param2` la "
+                    f"probabilite — l'inverse du conteneur. Le chargement "
+                    f"leve « Parsing int error », le groupe est perdu et le "
+                    f"conteneur qui le cite « Missing lootgroup »",
+            fix="echanger : `param1: <quantite>, param2: <probabilite>`"))
 
     # Deux playfields SPATIAUX dans un meme secteur : jamais dans le corpus
     # vanille (0 sur 360). Le second fait creer au moteur un POI sans donnees

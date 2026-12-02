@@ -26,7 +26,21 @@ systeme de securite qui preserve tes scenarios d'origine.
 Documentation complete : `wiki_app_fr.md` (ou `wiki_app_en.md`), consultables
 aussi depuis le menu Aide de l'application.
 
-> **Nouveautes 2.8.1 (a paraitre) — un piege « PDA vide » de plus couvert** :
+> **Nouveautes 2.9.0 — deux pieges de plus refuses avant le lancement** :
+> un `param1` decimal dans un **LootGroup** (syntaxe de conteneur recopiee)
+> est desormais une **erreur** du controle pre-lancement — le chargeur
+> levait « Parsing int error », perdait le groupe puis « Missing lootgroup »,
+> et la structure qui le portait finissait en `NullReferenceException`. Meme
+> traitement pour une **cle de playfield legacy** inconnue (`Resources:` dans
+> un `playfield.yaml`). Les **passes de conflit** peuvent exclure un systeme
+> par prefixe (plus de gisements retires ni de bases ajoutees dans un systeme
+> genere par un outil), et deux faux positifs sont corriges (sous-descripteur
+> de compose apres un bloc `Properties:`, compagnon stellaire compte comme
+> planete). Cote outils, les generateurs exposent leurs valeurs de
+> recompense et de reprise en parametres de module, et leurs descriptions
+> listent automatiquement le butin remis.
+
+> **Nouveautes 2.8.1 — un piege « PDA vide » de plus couvert** :
 > une op de tache PDA non cotee (`- InventoryOp: X` au lieu de
 > `- 'InventoryOp: X'`) est desormais une **erreur** du controle
 > pre-lancement — le jeu rejette alors tout le fichier PDA. Le test de
@@ -373,7 +387,19 @@ its own), and a safety system that preserves your original scenarios.
 Full documentation: `wiki_app_en.md` (or `wiki_app_fr.md`), also available
 from the application's Help menu.
 
-> **What's new in 2.8.1 (upcoming) — one more "empty PDA" trap covered**:
+> **What's new in 2.9.0 — two more traps refused before launch**:
+> a decimal `param1` in a **LootGroup** (container syntax copied over) is now
+> a pre-launch **error** — the loader raised "Parsing int error", dropped the
+> group, then "Missing lootgroup", and the structure carrying it ended in a
+> `NullReferenceException`. Same treatment for an unknown **legacy playfield
+> key** (`Resources:` in a `playfield.yaml`). **Conflict passes** can now
+> exclude a system by prefix (no more resources stripped or bases added in a
+> tool-generated system), and two false positives are fixed (compound
+> sub-descriptor after a `Properties:` block, companion star counted as a
+> planet). Tooling: generators expose their reward and cooldown values as
+> module parameters, and generated descriptions list the loot they grant.
+
+> **What's new in 2.8.1 — one more "empty PDA" trap covered**:
 > an unquoted PDA task op (`- InventoryOp: X` instead of
 > `- 'InventoryOp: X'`) is now a pre-launch **error** — the game rejects the
 > whole PDA file. The load test now detects an already running dedicated

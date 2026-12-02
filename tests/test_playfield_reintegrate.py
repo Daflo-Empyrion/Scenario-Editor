@@ -270,6 +270,22 @@ def test_missing_arrival_route_is_detected_and_written(tmp_path):
     assert find_missing_arrivals(root) == []
 
 
+def test_companion_star_sector_is_not_an_orphan_planet(tmp_path):
+    """Un compagnon stellaire (`Sun`, `SunRandom`) n'est pas une planete :
+    son secteur n'a pas d'orbite d'arrivee et ne doit pas etre signale
+    (faux positif constate le 02/12 sur 5 etoiles doubles)."""
+    root = _build(tmp_path)
+    path = root / "Sectors" / "Sectors.yaml"
+    path.write_text(path.read_text(encoding="utf-8") + """  - Name: Gamma
+    Sectors:
+      - Coordinates: [5, 0, 0]
+        Playfields:
+          - ['0,0,0', GammaB, Sun, '', '', 'K', '10']
+""", encoding="utf-8")
+    noms = [r.name for r in find_missing_arrivals(root)]
+    assert "GammaB Sector" not in noms
+
+
 def test_legacy_sectors_are_found_and_removed(tmp_path):
     root = _build(tmp_path)
     legacy = find_legacy(root)

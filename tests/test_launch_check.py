@@ -839,6 +839,32 @@ def test_compound_without_subdesc_is_flagged(tmp_path):
     assert issues == []
 
 
+def test_compound_subdesc_after_properties_is_recognised(tmp_path):
+    """Le sous-descripteur porte souvent un bloc `Properties:` (musique,
+    RegenAfter) : une propriete imbriquee `- Key:` ne doit pas couper
+    l'entree avant `IsCompoundSubDesc` (faux positif du 02/12 sur
+    NitrogenIce_Orbit, BAOGhyst signale 4 fois alors qu'il est declare)."""
+    root = _build_scenario(tmp_path)
+    pf = root / "Playfields" / "Pf1"
+    body = (
+        "POIs:\n"
+        "    - Name: [ SomePOI ]\n"
+        "      Compound:\n"
+        "        Name: [CompoundY]\n"
+        "\n"
+        "    - Type: BA_Alien\n"
+        "      GroupName: CompoundY\n"
+        "      Name: [CompoundY]\n"
+        "      Properties:\n"
+        "        - Key: Music\n"
+        "          Value: Lava\n"
+        "      IsCompoundSubDesc: True\n")
+    (pf / "space_dynamic.yaml").write_text(body, encoding="utf-8")
+    issues = [i for i in run_launch_checks(root, "")
+              if "Compound POI 'CompoundY'" in i.message]
+    assert issues == []
+
+
 def test_poi_group_comes_from_blueprint_group_name(tmp_path, monkeypatch):
     """Decouverte du 03/11, verifiee contre le chargement reel du jeu :
     GroupName = propriete 7, Tags = 21. `read_header` renvoie le GroupName en premier :
@@ -1714,6 +1740,33 @@ def test_pda_op_left_unquoted_is_an_error(tmp_path):
     assert len(issues) == 1 and issues[0].severity == "error"
 
 
+def test_lootgroup_param1_decimal_is_an_error(tmp_path):
+    """Vecu 02/12 (crash client au chargement d'une partie neuve) : un
+    LootGroup ecrit avec la syntaxe d'un CONTENEUR (`param1` = probabilite
+    decimale) declenche « Parsing int error '0.50' », le groupe est perdu, le
+    conteneur leve « Missing lootgroup » et la structure finit en
+    NullReferenceException. Le scan doit refuser le lancement."""
+    from core.config_hygiene import scan_lootgroup_param1_float
+    root = _build_scenario(tmp_path)
+    conf = root / "Content" / "Configuration"
+    conf.mkdir(parents=True, exist_ok=True)
+    (conf / "LootGroups.ecf").write_text(
+        "{ +LootGroup Name: Bon\n"
+        "  Count: all\n"
+        "  Item_0: SteelPlate, param1: \"1,5\", param2: 0.3\n"
+        "  Item_1: IronIngot, param1: 4, param2: 0.5\n"
+        "}\n"
+        "{ +LootGroup Name: Faux\n"
+        "  Count: all\n"
+        "  Item_0: Licence_Frontier, param1: 0.50, param2: 1\n"
+        "}\n", encoding="utf-8")
+    assert [(c[2], c[3]) for c in scan_lootgroup_param1_float(root)] == [
+        ("Faux", "Licence_Frontier")]
+    from core.launch_check import _check_hygiene
+    issues = [i for i in _check_hygiene(root) if "decimal en param1" in i.message]
+    assert len(issues) == 1 and issues[0].severity == "error"
+
+
 def test_pda_activation_biome_without_names_is_flagged(tmp_path):
     """Vecu 27/11 : `BiomeChanged` sans `Names` dans un `ChapterActivation`
     crache a chaque evaluation du PDA « Needs 'Names' with at least one
@@ -2102,6 +2155,31 @@ def test_poi_entry_swallowed_by_a_comment_is_a_warning(tmp_path):
         encoding="utf-8")
     assert scan_poi_comment_swallow(root) == []
     assert [i for i in _check_hygiene(root) if "avalee" in i.message] == []
+
+
+def test_legacy_playfield_unknown_root_key_is_error(tmp_path):
+    """Vecu 30/11 : `Resources:` (cle du format space_dynamic) recopiee dans un
+    playfield.yaml legacy -> PlayfieldYamlData ne la connait pas, le playfield
+    ne charge pas (« the game will not start correctly ») et le jeu ne demarre
+    pas. Invisible au lint YAML : la syntaxe est valide. Trouve par le boot du
+    dedie, d'ou ce controle."""
+    from core.config_hygiene import scan_playfield_legacy_keys
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    pf = root / "Playfields" / "PfLegacy"
+    pf.mkdir(parents=True, exist_ok=True)
+    yaml_pf = pf / "playfield.yaml"
+    yaml_pf.write_text("Gravity: 0\nPOIs:\n\nDroneBaseSetup:\n",
+                       encoding="utf-8")
+    assert scan_playfield_legacy_keys(root) == []
+    assert [i for i in _check_hygiene(root) if "racine inconnue" in i.message] == []
+
+    yaml_pf.write_text("Gravity: 0\nResources:\nPOIs:\n", encoding="utf-8")
+    assert [c[2] for c in scan_playfield_legacy_keys(root)] == ["Resources"]
+    issues = [i for i in _check_hygiene(root) if "racine inconnue" in i.message]
+    assert len(issues) == 1 and issues[0].severity == "error"
+    assert "Resources" in issues[0].message
 
 
 def test_pda_dialogue_missing_is_an_error(tmp_path):

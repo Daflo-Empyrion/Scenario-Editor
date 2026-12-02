@@ -1751,3 +1751,89 @@ Instance:
   avec ce nom (`IceTrack`) ;
 - en dialogue, `TeleportThroughJumpgate('Device@Structure:Playfield@System')`
   téléporte le joueur AVEC son vaisseau (exige d'être à bord).
+
+### `playfield.yaml` legacy : une clé inconnue = playfield non chargé (30/11)
+Deux formats coexistent et n'ont PAS la même classe : `playfield.yaml`
+(ancien, type `PlayfieldYamlData`) et le couple `playfield_static.yaml` /
+`playfield_dynamic.yaml` (en espace : `space_dynamic.yaml`). Une clé valide
+d'un format n'existe pas dans l'autre.
+Vécu 30/11 : `Resources:` (clé de `space_dynamic.yaml`) recopiée dans le
+`playfield.yaml` de deux playfields spatiaux. Au boot du dédié :
+« Property 'Resources' not found on type 'PlayfieldYamlData' » puis
+« Could not load .../Playfields/<Nom>/playfield.yaml: the game will not
+start correctly », « Exception: Playfield <Nom> has unknown playfield type
+Undefined », et le serveur n'atteint JAMAIS « Server started listening ».
+Le lint YAML ne voit rien (la syntaxe est valide) ; le client ne dit rien
+tant qu'on ne charge pas le playfield.
+Correctif : retirer la clé — un playfield spatial legacy n'a pas de
+`Resources:` (les astéroïdes se déclarent dans `space_dynamic.yaml`).
+Contrôle : `scan_playfield_legacy_keys` (prélaunch, erreur ; liste des clés
+du corpus 1.20, 166 fichiers). Preuve : boot du dédié sur une copie
+(`core/dedi_boot_check.py`) — 465 playfields chargés, « listening ».
+
+### POI auxiliaire (`IsAuxPOI`) sans ancre : jamais posé (30/11)
+Un POI marqué `IsAuxPOI: True` ne naît pas tout seul : il apparaît **autour
+d'un POI qui le cite** dans `AuxiliaryPOIs: [...]`. Sans cette ancre il n'est
+**jamais placé, quelle que soit la graine** — et un `NearPoi:` sur son nom
+n'a aucun marqueur en jeu, sans un mot au log.
+Vécu 30/11 : une cible de chapitre visait un groupe déclaré `IsAuxPOI: True`
++ `SpawnPOINearRange` mais cité par personne ; la mission était donc
+impossible dans toutes les parties, alors que le YAML « contenait » la
+cible (le bilan prélaunch ne vérifiait que sa présence dans le fichier).
+Correctif : viser un groupe réellement posé — vérifiable dans une sauvegarde
+en lisant `Playfields/<monde>/ents.dat` (une chaîne par POI : nom, prefab,
+groupe) ; sinon le citer dans l'`AuxiliaryPOIs:` d'un POI voisin (exige une
+nouvelle partie, le monde n'est généré qu'à la création).
+Contrôle : `aux_sans_ancre` dans le garde-fou d'écriture des chapitres de
+fin (`tools/_frontier_endgame.py`) — `IsAuxPOI` sans ancre = refus d'écrire.
+
+### Carte galactique : elle travaille en SECTEURS, la sélection décroche au loin (30/11)
+`SectorsPerLY: 100000` : 1 AL = 100 000 secteurs (`GalaxyConfig.ecf`), et la
+galaxie est bornée par `Radius: "0, 1400"` (affichage : `1500`). Conséquence
+mesurée en jeu : un système placé à ~1000 AL du centre est bien chargé
+(`Loaded sector file ... with N playfields`) mais un clic sur son icône
+produit `Sector (99999980, 0, -100000020) cannot be selected. Ignoring` —
+l'erreur de précision du clic (10 à 20 secteurs à cette distance) dépasse la
+largeur des portes de warp, qui font **±4 secteurs**. Les systèmes vanilla
+sont tous à **≤ 347 AL** du centre (erreur de 1-2 secteurs), c'est la bande
+où la carte reste fiable. Autres effets : la carte est un plan **x/z** (le Y
+ne déplace pas l'icône — un système à `[x, 900, z]` se dessine comme
+`[x, 0, z]`), et au-delà de `Radius` il n'est ni dessiné ni cherchable.
+Vécu 30/11 : **« tracer la route » n'est pas une source de vérité** — sur
+un système lointain il pose un relais arbitraire (un système à ~200 AL dans
+la direction) ou répond « saut hors de portée » alors que la portée du bloc
+suffit largement. La commande « Sélectionner » pose la cible réelle
+(cap + distance exacts) et c'est elle qui compte pour le saut.
+
+Correctif : placer le système dans la bande des systèmes vanilla.
+**La distance ne peut PAS servir de verrou** dans une galaxie
+`GalaxyMode: Regions` : `Generating stars=36440` au chargement peuple toute
+la galaxie, il y a des étoiles procédurales à quelques AL de n'importe quel
+point (mesuré : 12 AL). Un verrou d'accès exige donc un portail à point
+d'arrivée, pas une distance.
+Autre piège de carte : un playfield **`PlayfieldType: Moon` dans son propre
+secteur n'est pas dessiné** — une lune doit être une entrée du secteur de sa
+planète, avec un offset.
+
+### Portail : la cible est un appareil sur une structure, pas un playfield (30/11)
+Un bloc `Portal` (`Class: Portal`) ne sait pas viser un playfield nu. La
+cible est la chaîne `DeviceName@StructureName:PlayfieldName@SolarSystemName`
+(doc livrée avec le jeu : `Playfields/+ExampleInstance/playfield_static.yaml`,
+où un portail « vers une instance » peut omettre `@Systeme`). Dans un `.epb`,
+elle est stockée en trois propriétés : `Entity = DeviceName@StructureName`,
+`PF = playfield`, `SS = système` — mesuré sur `BA_Racing_Inst_PortEnter.epb`
+(`Entity = StartRace@Start Finish`, `PF = IceTrack`, `SS = ArkenianRacing`).
+Vécu 30/11 : un portail construit par le joueur et nommé comme un simple
+playfield répond `igmPortalNoTarget` — « Aucune destination de portail
+définie » — parce qu'il n'existe **aucun appareil nommé sur une structure
+nommée** à l'arrivée. Un système neuf n'en a pas : le portail ne peut donc
+pas l'ouvrir.
+Correctif retenu : rendre le système **visible** et le placer hors de portée
+par la DISTANCE (708-981 AL contre 30-60 AL pour les moteurs standard,
+`RangeLY: 2000` pour le moteur dédié), avec les **6 secteurs
+`SpaceWarpTarget`** autour du soleil — sans eux le routeur warp crashe
+(`scan_sun_warp_targets`). Une sauvegarde existante a sa PROPRE copie de
+`Sectors/Sectors.yaml` : c'est elle que le moteur charge, il faut patcher
+les deux (scénario + sauvegarde), aucun redémarrage de partie nécessaire.
+
+

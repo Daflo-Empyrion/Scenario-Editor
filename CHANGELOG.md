@@ -8,6 +8,60 @@ Depuis la **2.6.0**, l'entree du CHANGELOG est la source des notes de
 release : le pipeline l'extrait (`tools/changelog_excerpt.py`) pour remplir le
 titre et le corps du brouillon GitHub. Ecrire l'entree AVANT de taguer.
 
+## [2.9.0] — 2026-12-02
+
+*Deux nouveaux pièges refusés avant le lancement, des passes de conflit qui ne touchent plus les systèmes générés*
+
+### Pre-launch
+
+- **`scan_lootgroup_param1_float` (pre-launch, error)** : dans un
+  **conteneur**, `param1` est la probabilité (0..1) et `param2` la quantité ;
+  dans un **LootGroup**, c'est l'inverse (quantité puis probabilité). Un
+  `param1` décimal recopié d'un conteneur fait lever « Parsing int error » au
+  chargeur, le groupe est perdu, le conteneur qui le cite lève « Missing
+  lootgroup » et la structure qui le porte finit en `NullReferenceException`
+  au chargement d'une partie. Corrigé dans les données et couvert par un
+  contrôle bloquant + test.
+- **Clés de playfield legacy (pre-launch, error)** : une clé du format
+  `space_dynamic`/static (ex. `Resources:`) écrite dans un
+  `playfield.yaml` legacy empêche le playfield de se charger et bloque le
+  démarrage — contrôle `scan_playfield_legacy_keys` + test.
+- **Sous-descripteurs de composés** : une entrée `IsCompoundSubDesc` placée
+  après un bloc `Properties:` n'est plus ignorée (le découpage se fait sur
+  l'indentation, pas sur le premier tiret).
+- **Compagnons stellaires** : un `Sun`/`SunRandom` n'est plus compté comme
+  une planète sans orbite d'arrivée (faux positifs sur les étoiles doubles).
+
+### Passes de conflit
+
+- **Exclusion par préfixe** (`CONFLICT_SKIP_PREFIXES`) : un système généré
+  par un outil (système sûr d'un arc, tutoriel) peut être exclu de toutes
+  les passes — sans quoi elles y retirent les gisements et y ajoutent bases
+  et drones.
+
+### Outils de scénario
+
+- Les générateurs de chapitres et de contrats exposent leurs valeurs de
+  **récompense et de reprise** comme paramètres de module (butin par famille
+  et par palier, cooldown d'offensive, échelles des capitales, vagues des
+  donjons) au lieu de constantes dispersées.
+- Les textes de description des contrats générés listent automatiquement le
+  butin remis.
+- Les contrôles de sortie restent inchangés : cibles existantes, objets
+  connus de `ItemsConfig`, seuils de réputation, chaînage des chapitres.
+
+### Économie des marchands
+
+- Les prix par défaut de la licence de commerçant et du marchand privé sont
+  regroupés en constantes (`LICENCE_PRICE`, `PRIVE`) pour être ajustés sans
+  toucher au code de génération.
+
+### Documentation
+
+- `docs/limites_moteur.md` : clé legacy de playfield, POI auxiliaire sans
+  ancre, cible de portail, carte galactique en secteurs, lune dans son
+  propre secteur, composé sans sous-descripteur, variables de course.
+
 ## [2.8.1] — 2026-11-30
 
 *Un piège « PDA vide » de plus couvert, un marchand privé et des consoles qui ne perdent plus de dialogues*

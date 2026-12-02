@@ -81,7 +81,9 @@ def scenario(tmp_path):
     (sect / "Sectors.yaml").write_text(
         "SolarSystems:\n"
         + "".join(f"          - ['0,0,0', {pf}, {dossier}, '']\n"
-                  for pf, dossier, _site in _sites()), encoding="utf-8")
+                  for pf, dossier, _site in _sites())
+        + "".join(f"          - ['0,0,0', {pf}, {dossier}, '']\n"
+                  for pf, dossier in fe.SOL_PFS), encoding="utf-8")
     cfg = tmp_path / "Content" / "Configuration"
     cfg.mkdir(parents=True)
     (cfg / "EClassConfig.ecf").write_text(
@@ -89,7 +91,8 @@ def scenario(tmp_path):
         encoding="utf-8")
     (cfg / "ItemsConfig.ecf").write_text(
         "".join(f"{{ +Item Id: {1000 + i}, Name: {n}\n"
-                for i, n in enumerate(sorted(_items()))), encoding="utf-8")
+                for i, n in enumerate(sorted(_items() | {fe.COEUR}))),
+        encoding="utf-8")
     (cfg / "Factions.ecf").write_text(
         "".join(f'{{ Faction Id: 1, Name: "{f}"\n' for f in sorted(_factions())),
         encoding="utf-8")
@@ -138,15 +141,16 @@ def test_dry_run_n_ecrit_rien(monkeypatch, scenario):
 def test_apply_ajoute_les_chapitres_et_les_cles(monkeypatch, scenario):
     assert _run(monkeypatch, scenario, "--apply") == 0
     texte = _yaml(scenario)
-    assert texte.count("  - ChapterTitle: ") == 1 + len(fe.cles_chapitres()) == 12
+    assert texte.count("  - ChapterTitle: ") == 1 + len(fe.cles_chapitres()) == 17
     csv_doc = _csv(scenario)
     keys = [r[0] for r in csv_doc.rows]
     assert len(keys) == len(set(keys)), "cle CSV en double"
     for tok, en, fr in fe.textes():
         assert keys.count(tok) == 1, tok
         row = next(r for r in csv_doc.rows if r[0] == tok)
-        assert row[csv_doc.header.index("English")] == en
-        assert row[csv_doc.header.index("Français")] == fr
+        # le CSV porte `\n` litteral (render_csv), que le jeu traduit en saut
+        assert row[csv_doc.header.index("English")] == en.replace("\n", "\\n")
+        assert row[csv_doc.header.index("Français")] == fr.replace("\n", "\\n")
         assert en and fr, tok
 
 
@@ -293,7 +297,9 @@ def test_offensive_finale_chaine_manuelle(monkeypatch, scenario):
             assert (f"    RewardedChapters:\n      - {cle}\n") in _bloc(
                 texte, cles[i - 1])
         if i == len(cles) - 1:
-            assert "RewardedChapters" not in bloc
+            # la finale ne s'arrete plus au moteur : elle ouvre l'arc
+            # « Reconstruction de la Terre » (phase 9)
+            assert (f"    RewardedChapters:\n      - {fe.CLE_SOL[0]}\n") in bloc
         assert f"Group: {fe.GROUPE_FIN}\n" in bloc
     for cap in fe.CAPITALES:
         bloc = _bloc(texte, fe.cle_capitale(cap))
@@ -309,14 +315,34 @@ def test_offensive_finale_chaine_manuelle(monkeypatch, scenario):
                  .splitlines() if ligne.strip().startswith("- ")]
         assert types == list(cap["types"]), cap["id"]
         assert not set(types) <= fe.NOYAUX_ADMIN, cap["id"]
-        assert ("        - 'SpawnDrone: 8; " + fe.DRONE +
+        # Contre-offensive progressive (audit 01/12) : 2/3/4 x les kills.
+        # Des vaisseaux tiers descendent les drones et la tache ne compte que
+        # les kills du joueur (2 retours en jeu, 29 et 30/11).
+        assert (f"        - 'SpawnDrone: {fe.CONTRE * cap['contre']}; "
+                + fe.DRONE +
                 f"; NearPlayer; dummy; {cap['tenu']};false;false'\n") in bloc
         assert f"Amount: {fe.CONTRE}\n" in bloc.split("Check: SubjectKilled", 1)[1]
         assert "RepeatConditions" not in bloc   # une capitale ne se prend qu'une fois
-    # la finale : recompense reelle (kit d'upgrade epique du moteur warp)
+    # la finale : recompense reelle (Moteur warp Frontier + Portail Phenix)
     for i, n in fe.FINALE["loot"]:
         assert f"      - Item: {i}\n        Count: {n}\n" in _bloc(
             texte, fe.CLE_FINALE)
+
+
+def test_poi_auxiliaire_sans_ancre_detecte():
+    """Vecu 30/11 (Zeyhines) : `ZiraxDefense` est declare `IsAuxPOI: True` et
+    AUCUN POI ne le cite dans `AuxiliaryPOIs:` -> il n'est JAMAIS pose, quelle
+    que soit la graine, et `NearPoi:` n'a aucun marqueur en jeu. L'outil doit
+    refuser d'ecrire sur une telle cible."""
+    orphelin = ("POIs:\n  Random:\n    - GroupName: ZiraxDefense\n"
+                "      IsAuxPOI: True\n      SpawnPOINearRange: [500, 800]\n")
+    ancre = ("POIs:\n  Random:\n    - GroupName: SerduMain\n"
+             "      AuxiliaryPOIs: [SerduDefense]\n"
+             "    - GroupName: SerduDefense\n      IsAuxPOI: True\n")
+    assert fe.aux_sans_ancre(orphelin, "ZiraxDefense") is True
+    assert fe.aux_sans_ancre(ancre, "SerduDefense") is False
+    assert fe.aux_sans_ancre(ancre, "SerduMain") is False
+    assert fe.aux_sans_ancre(ancre, "Inconnu") is False
 
 
 def test_deux_sites_du_meme_playfield_sont_tous_verifies(monkeypatch, scenario):
@@ -350,10 +376,11 @@ def test_cible_absente_refuse_d_ecriture(monkeypatch, scenario):
     (scenario / "Content" / "Configuration" / "Factions.ecf").write_text(
         "", encoding="utf-8")
     problemes = fe.cibles_manquantes(scenario)
-    # 10 playfields + les 2 sites de MoonIce2 (fichier vide ci-dessus) +
-    # 13 classes + 21 objets + 7 factions
-    assert len(problemes) == len(_sites()) + 2 + len(_classes()) + len(_items()) \
-        + len(_factions()) == 53
+    # 10 playfields + 3 du systeme Sol + les 2 sites de MoonIce2 (fichier
+    # vide ci-dessus) + 13 classes + 21 objets (dont 1 bloc au loot de la
+    # finale, le Moteur) + 8 factions + 1 objet de l'arc (CoeurPhenix)
+    assert len(problemes) == len(_sites()) + len(fe.SOL_PFS) + 2 \
+        + len(_classes()) + len(_items()) + len(_factions()) + 1 == 58
 
 
 def test_le_reste_du_fichier_est_intact(monkeypatch, scenario):
@@ -363,7 +390,7 @@ def test_le_reste_du_fichier_est_intact(monkeypatch, scenario):
     assert texte.startswith(PDA_YAML)
     taches = (sum(2 + len(fe._vagues_de(d)) for d in fe.DONJONS)
               + sum(2 + bool(ev["site"]) for ev in fe.EVENEMENTS)
-              + 4 * len(fe.CAPITALES) + 1)
+              + 4 * len(fe.CAPITALES) + 1 + 10)   # 10 = taches de l'arc Sol
     assert texte.count("      - TaskTitle:") == 1 + taches
     assert texte.count("          - ActionTitle:") == 1 + taches   # une action par tache
 
@@ -376,9 +403,9 @@ def test_les_noms_du_scenario_reel_sont_stables():
     assert fe.MECA == "Mechanoid"
     assert "AssaultCyborgDamaged" in fe.DONJONS[0]["vagues"][1][1]
     assert {c["id"] for c in fe.CAPITALES} == {"Mivoi", "Botarokk", "Zeyhines"}
-    assert [c["tenu"] for c in fe.CAPITALES] == ["TheLegacy", "Pirates", "Zirax"]
+    assert [c["tenu"] for c in fe.CAPITALES] == ["TheLegacy", "Pirates", "Serdu"]
     assert {ev["id"] for ev in fe.EVENEMENTS} == {"Comete", "Cargo", "Mega", "Naufrage"}
-    assert len(fe.build_tous(fe.ff._outils("\r\n"))) == 11 == len(fe.cles_chapitres())
+    assert len(fe.build_tous(fe.ff._outils("\r\n"))) == 16 == len(fe.cles_chapitres())
 
 
 def test_aucun_objectif_invulnerable(monkeypatch, scenario):
@@ -396,7 +423,9 @@ def test_aucun_objectif_invulnerable(monkeypatch, scenario):
         assert "CoreNPC" in par_id[cap["id"]], cap["id"]
     sites = {c["id"]: c["site"] for c in fe.CAPITALES}
     assert sites["Mivoi"] == "LegacyFloatingT2"        # BAF_LegacyArtifactT2
-    assert sites["Zeyhines"] == "ZiraxDefense"          # tours du Palais
+    # `SerduMain` porte des tours `SerduDefense` REELLEMENT posees ; l'ancien
+    # `ZiraxDefense` est un auxiliaire sans ancre -> jamais pose (vecu 30/11)
+    assert sites["Zeyhines"] == "SerduMain"
     assert sites["Botarokk"] == "PiratesMain"
     assert "LegacyInfector" not in sites.values()
     assert "ZiraxEmpressPalace" not in sites.values()
