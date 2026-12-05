@@ -26,7 +26,7 @@ systeme de securite qui preserve tes scenarios d'origine.
 Documentation complete : `wiki_app_fr.md` (ou `wiki_app_en.md`), consultables
 aussi depuis le menu Aide de l'application.
 
-> **Nouveautes 2.10.0 — equilibrage par famille et synchro production guidee** :
+> **Nouveautes 2.10.1 — equilibrage par famille et synchro production guidee** :
 > chaque regle d'equilibrage accepte desormais **une valeur par famille**
 > (bouton « Familles… », **« Tout » en premiere ligne**), et deux politiques
 > s'ajoutent : **« Plancher a »** (remonte les valeurs sous le seuil) et
@@ -405,7 +405,7 @@ its own), and a safety system that preserves your original scenarios.
 Full documentation: `wiki_app_en.md` (or `wiki_app_fr.md`), also available
 from the application's Help menu.
 
-> **What's new in 2.10.0 — per-family balancing and a guided production sync**:
+> **What's new in 2.10.1 — per-family balancing and a guided production sync**:
 > every balancing rule now accepts **a value per family** ("Families…" button,
 > **"All" on the first row**), and two policies are added: **"Floor to"**
 > (raises values below the threshold) and **"Set to"** (imposes the value) —
