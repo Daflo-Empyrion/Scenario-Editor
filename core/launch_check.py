@@ -297,6 +297,67 @@ def _check_prefabs(playfields_root: Path, names: set[str],
     return issues
 
 
+_VESSEL_SECTION_RE = re.compile(r"^(\s*)([A-Za-z_]\w*):\s*(?:#.*)?$")
+_VESSEL_ITEM_RE = re.compile(
+    r"^\s+- Name:\s*(?:\[([^\]]*)\]|([A-Za-z0-9_]+))\s*$")
+# `PlanetVessels > - Name:` = fichier prefab. `SpaceVessels > - Name:` est
+# un GROUPE de vaisseaux (la vanille y met `OPVFarr`, `OPVKriel`... declares
+# dans _PoiGroupsConfig.yaml) : ce n'est pas une reference prefab, exclu.
+_VESSEL_HEADS = ("PlanetVessels",)
+
+
+def _check_vessel_prefabs(playfields_root: Path, names: set[str],
+                          rel_prefix: str) -> list[LaunchIssue]:
+    """`PlanetVessels:` -> `- Name:` sont des PREFABS ; un nom absent des
+    Prefabs disponibles = patrouilleur jamais pose.
+    Vecu 03/12 : ~200 blocs ecrits avec des prefabs RE2 par la passe de
+    conflit, invisibles au prelaunch (seuls `Prefab:`/`PrefabName:` et les
+    `GroupName:` etaient verifies). Les `StockDescription > Name:` (drones)
+    restent au scan des classes d'entites ; `SpaceVessels` porte des groupes
+    de vaisseaux, pas des prefabs."""
+    issues: list[LaunchIssue] = []
+    for pf_dir in sorted(playfields_root.iterdir()) if playfields_root.is_dir() else []:
+        if not pf_dir.is_dir() or pf_dir.name.startswith('+'):
+            continue
+        for yaml_file in sorted(pf_dir.glob("*.yaml")):
+            # `+` = exemple, `_` = copie desactivee : le jeu ne les charge pas
+            if yaml_file.name.startswith(('+', '_')):
+                continue
+            try:
+                text = yaml_file.read_text(encoding="utf-8-sig",
+                                           errors="replace")
+            except OSError:
+                continue
+            rel = f"{rel_prefix}/{pf_dir.name}/{yaml_file.name}"
+            pile: list[tuple[int, str]] = []
+            for number, raw in enumerate(text.splitlines(), 1):
+                body = raw.split("#", 1)[0].rstrip()
+                if not body.strip():
+                    continue
+                ind = len(body) - len(body.lstrip())
+                while pile and pile[-1][0] >= ind:
+                    pile.pop()
+                cle = _VESSEL_SECTION_RE.match(body)
+                if cle and not body.lstrip().startswith("-"):
+                    pile.append((ind, cle.group(2)))
+                    continue
+                if not pile or pile[-1][1] not in _VESSEL_HEADS:
+                    continue
+                m = _VESSEL_ITEM_RE.match(body)
+                if not m:
+                    continue
+                for jeton in (m.group(1) or m.group(2)).split(","):
+                    name = jeton.strip().strip("'\"")
+                    if name and name.casefold() not in names:
+                        issues.append(LaunchIssue(
+                            check="prefabs", path=rel, line=number,
+                            severity="warning",
+                            message=f"prefab de patrouilleur '{name}' "
+                                    f"introuvable dans Prefabs/ (le vaisseau "
+                                    f"n'apparaitra pas en jeu)"))
+    return issues
+
+
 def _declared_names(conf: Path) -> set[str]:
     """Noms declares dans BlocksConfig + ItemsConfig (casefold)."""
     names: set[str] = set()
@@ -916,8 +977,10 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                                      scan_sectors_header,
                                      scan_sector_double_space,
                                      scan_pda_task_keys,
+                                     scan_pda_reward_stack,
                                      scan_poi_keys,
                                      scan_playfield_legacy_keys,
+                                     scan_radial_band_units,
                                      scan_poi_comment_swallow,
                                      scan_space_poi_groups,
                                      scan_sun_warp_targets,
@@ -1277,6 +1340,23 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                 "corpus legacy (une cle du format space_dynamic comme "
                 "`Resources:` n'y a pas sa place)"))
 
+    # Bande RadialInfo ecrite en km lue en metres : rayon 1,5-5 m du centre,
+    # toujours a moins de 200 m du POI pose en 0,0,0 -> 100 tirages perdus,
+    # repli aleatoire et une -ERR- par POI a chaque creation de partie
+    # (vecu 02/12 : 39 erreurs, anneaux de stations jamais respectes).
+    radial = scan_radial_band_units(root)
+    if radial:
+        issues.append(LaunchIssue(
+            check="hygiene", path=radial[0][0], line=radial[0][1],
+            severity="warning",
+            message=f"{len(radial)} bande(s) RadialInfo sous 200 m centree(s) "
+                    f"sur 0,0,0 ({', '.join(f'{c[0]}:{c[1]} {c[2]:g}-{c[3]:g}' for c in radial[:3])}"
+                    f"{' ...' if len(radial) > 3 else ''}) : le moteur lit des "
+                    f"unites, pas des km — les 100 tirages echouent (POI a "
+                    f"moins de 200 m du centre), repli aleatoire + une erreur "
+                    f"par POI a chaque creation de partie",
+            fix="reecrire les bornes en unites (3-5 km -> 3000, 5000)"))
+
     # Cle de niveau TACHE au niveau chapitre du PDA : le deserialiseur refuse
     # TOUT le fichier (aucune mission), sans crash (vecu 13/11).
     pda_cles = scan_pda_task_keys(root)
@@ -1289,6 +1369,22 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                     f"le moteur rejette le fichier entier — « No or incomplete "
                     f"PDA data », plus aucune mission",
             fix="deplacer la cle dans la tache (indentation 8 espaces)"))
+
+    # Recompense d'item au-dela de la pile : le moteur logue a chaque
+    # chargement « Malformed item reward specification ... count too high »
+    # (vecu 02/12 : pentaxid 60/120 pour une pile de 50).
+    reward_pile = scan_pda_reward_stack(root)
+    if reward_pile:
+        issues.append(LaunchIssue(
+            check="hygiene", path=reward_pile[0][0], line=reward_pile[0][1],
+            severity="warning",
+            message=f"{len(reward_pile)} recompense(s) d'item au-dela de la "
+                    f"pile ({', '.join(f'{c[2]} {c[3]}>{c[4]}' for c in reward_pile[:3])}"
+                    f"{' ...' if len(reward_pile) > 3 else ''}) : le moteur "
+                    f"logue « Malformed item reward specification ... count "
+                    f"too high » et la recompense est mal formee",
+            fix="decouper en plusieurs entrees <= StackSize "
+                "(ex. pentaxid 60 -> 50 + 10)"))
 
     # Activation de chapitre PDA sans cible (NearPoi/DialogOption sans
     # Names/Types) : action CAA_*_T:-_N:- jamais declenchable, spam du log
@@ -1380,7 +1476,16 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
     # Op de tache PDA laissee NUE (`- InventoryOp: X`) : l'item se lit comme un
     # mapping YAML, le YamlDotNet du jeu rejette TOUT le fichier (vecu 28/11 :
     # contrat de Livraison — prouve contre le jeu lui-meme, client 1.20).
-    from core.config_hygiene import scan_pda_ops_unquoted, scan_lootgroup_param1_float
+    from core.config_hygiene import (scan_pda_ops_unquoted,
+                                     scan_lootgroup_param1_float,
+                                     scan_egroup_unknown_classes,
+                                     scan_playfield_spawn_classes,
+                                     scan_factions_force_attack,
+                                     scan_template_duplicate_outputs,
+                                     scan_ai_config,
+                                     scan_poi_group_blueprints,
+                                     scan_tech_tree_headers,
+                                     scan_template_variant_recipes)
     pda_ops = scan_pda_ops_unquoted(root)
     if pda_ops:
         issues.append(LaunchIssue(
@@ -1413,6 +1518,183 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                     f"leve « Parsing int error », le groupe est perdu et le "
                     f"conteneur qui le cite « Missing lootgroup »",
             fix="echanger : `param1: <quantite>, param2: <probabilite>`"))
+
+    # Membre d'un EGroup absent d'EClassConfig : le chargeur de config logue
+    # « Missing entity class internal id=... in group=... in entity groups »
+    # puis leve une exception — le scenario ne demarre pas, avant meme le
+    # choix du playfield (vecu 03/12 : la passe de realisme avait recopie de
+    # RE2-FR les groupes Eden_*/DroneHover*, absents de Frontier-FR).
+    egroup_cls = scan_egroup_unknown_classes(root)
+    if egroup_cls:
+        issues.append(LaunchIssue(
+            check="hygiene", path=egroup_cls[0][0], line=egroup_cls[0][1],
+            severity="error",
+            message=f"{len(egroup_cls)} membre(s) d'EGroup avec une classe "
+                    f"absente d'EClassConfig "
+                    f"({', '.join(f'{c[2]}.{c[3]}' for c in egroup_cls[:3])}"
+                    f"{' ...' if len(egroup_cls) > 3 else ''}) : le chargement "
+                    f"leve « Missing entity class ... in group=... in entity "
+                    f"groups » et le scenario ne demarre pas",
+            fix="retirer le membre fautif ou le remplacer par une classe "
+                "definie dans le scenario (les classes Eden_*/DroneHover* de "
+                "RE2-FR n'existent pas dans Frontier-FR)"))
+
+    # Classe d'entite citee par un DroneBaseSetup de playfield et absente
+    # d'EClassConfig : le spawn du drone ne peut pas se resoudre (vecu 03/12 :
+    # 578 references mortes ecrites par les passes de conflit dans Frontier,
+    # dont 494 classes spatiales de RE2-FR — aucun controle ne les voyait).
+    spawn_cls = scan_playfield_spawn_classes(root)
+    if spawn_cls:
+        absentes = sorted({c[2] for c in spawn_cls})
+        issues.append(LaunchIssue(
+            check="hygiene", path=spawn_cls[0][0], line=spawn_cls[0][1],
+            severity="warning",
+            message=f"{len(spawn_cls)} classe(s) de drone citee(s) par un "
+                    f"playfield sans definition dans EClassConfig "
+                    f"({', '.join(absentes[:4])}"
+                    f"{' ...' if len(absentes) > 4 else ''}) : le spawn ne "
+                    f"peut pas se resoudre (drone absent ou -ERR- au "
+                    f"chargement du playfield)",
+            fix="retirer l'entree ou la remplacer par une classe du scenario "
+                "(core/conflict_warfare.py : pass_space_conflict / "
+                "pass_faction_conflict)"))
+
+    # Cible d'un `ForceAttack:` absente des factions declarees : le jeu logue
+    # « Faction.ecf: faction with name 'X' not found » au demarrage et ignore
+    # la relation (vecu 03/12 : `Eden_Defender`, faction joueur de RE2, dans
+    # Frontier qui ne la declare pas).
+    fa_inconnues = scan_factions_force_attack(root)
+    if fa_inconnues:
+        issues.append(LaunchIssue(
+            check="hygiene", path=fa_inconnues[0][0], line=fa_inconnues[0][1],
+            severity="warning",
+            message=f"{len(fa_inconnues)} cible(s) de ForceAttack absente(s) "
+                    f"des factions declarees "
+                    f"({', '.join(f'{c[2]}->{c[3]}' for c in fa_inconnues[:3])}"
+                    f"{' ...' if len(fa_inconnues) > 3 else ''}) : le jeu logue "
+                    f"« faction with name ... not found » et ignore la relation",
+            fix="retirer la cible ou declarer la faction ; le nom de la faction "
+                "joueur depend du scenario (Eden_Defender = RE2 seulement)"))
+
+    # Deux templates pour la MEME sortie sur une station commune : le
+    # dictionnaire `sortie -> template` de ActivatorSettings.BatchBuildDevice
+    # leve « An item with the same key has already been added » a chaque
+    # creation de tile entity (vecu 03/12 : capsule de depart, 2x key 2048).
+    tpl_dups = scan_template_duplicate_outputs(root)
+    if tpl_dups:
+        noms = sorted({d[2] for d in tpl_dups})
+        issues.append(LaunchIssue(
+            check="hygiene", path=tpl_dups[0][0], line=tpl_dups[0][1],
+            severity="error",
+            message=f"{len(tpl_dups)} template(s) en double pour une meme "
+                    f"sortie ({', '.join(noms[:4])}"
+                    f"{' ...' if len(noms) > 4 else ''}) : deux recettes du "
+                    f"meme objet sur une station commune — le chargeur de "
+                    f"device leve « An item with the same key has already "
+                    f"been added »",
+            fix="ne garder qu'un template par sortie et par station (les "
+                "variantes de stations DISJOINTES restent permises)"))
+
+    # IA : cles/valeurs refusees ou ignorees en silence par le moteur
+    # (registre ToolboxOptions, BAISensorTarget, BAIController, Mission).
+    ai_issues = scan_ai_config(root)
+    if ai_issues:
+        par_genre = {}
+        for genre, chemin, ligne, detail in ai_issues:
+            par_genre.setdefault(genre, []).append((chemin, ligne, detail))
+        libelles = {
+            "ai_task_unknown": ("AITask inconnue", "error",
+                                "corriger le nom (registre ToolboxOptions) : le "
+                                "moteur leve « AI class not found! » et "
+                                "l'entite ne s'initialise pas"),
+            "ai_target_unknown": ("AITarget inconnu", "error",
+                                  "utiliser EntitiesAround, DroneDetection, "
+                                  "PlanetVesselDetection, OnHurt, Entity ou "
+                                  "Entity500m"),
+            "ai_task_gap": ("numerotation AITask trouee", "warning",
+                            "renumeroter AITask-1..N sans trou : le moteur "
+                            "s'arrete a la premiere tache absente"),
+            "ai_movement": ("MovementController inconnu", "warning",
+                            "valeurs acceptees : GroundMovement, BigSizeFly, "
+                            "SmallSizeFly, SmallSizeSwim"),
+            "ai_attackable": ("tokens d'AttackableTypes ignores", "warning",
+                              "seuls 9 types sont reconnus ; retirer les "
+                              "autres ou viser via AITarget EntitiesAround"),
+            "ai_mission": ("Mission inconnue", "warning",
+                           "seules SpacePatrol, Freighter et Immobile "
+                           "construisent une sous-tache"),
+            "ai_behavior_unknown": ("arbre de comportement inconnu du moteur",
+                                    "warning",
+                                    "corriger le chemin (Actions/... vs "
+                                    "Activities/...) ou retirer l'entree : le "
+                                    "moteur logue « Behavior does not exists » "
+                                    "et ignore le prechargement"),
+            "ai_behavior_pool": ("arbre absent de BAIConfig", "warning",
+                                 "ajouter l'arbre a BAIConfig.ecf (prechargement : "
+                                 "sinon chargement au premier spawn)"),
+            "ai_hint_level": ("IsHunting/IsScavenger hors Hints", "warning",
+                              "deplacer la cle dans le bloc `{ Child Hints` "
+                              "(le moteur la lit la)"),
+        }
+        for genre, items in par_genre.items():
+            titre, severite, fix = libelles[genre]
+            ex = ", ".join(d[2] for d in items[:3])
+            issues.append(LaunchIssue(
+                check="hygiene", path=items[0][0], line=items[0][1],
+                severity=severite,
+                message=f"{len(items)} {titre} ({ex}"
+                        f"{' ...' if len(items) > 3 else ''})",
+                fix=fix))
+
+    # `BlueprintFileNames` d'un groupe de POI : un .epb absent, ou dont
+    # l'en-tete n'a pas de nom interne, est ignore par le moteur
+    # (« Blueprint with filename ... not found »).
+    bp_ko = scan_poi_group_blueprints(root)
+    if bp_ko:
+        issues.append(LaunchIssue(
+            check="hygiene", path=bp_ko[0][0], line=bp_ko[0][1],
+            severity="error",
+            message=f"{len(bp_ko)} blueprint(s) de groupe de POI inutilisable(s) "
+                    f"({', '.join(f'{c[2]}.{c[3]}' for c in bp_ko[:3])}"
+                    f"{' ...' if len(bp_ko) > 3 else ''}) : .epb absent ou sans "
+                    f"nom d'en-tete — le moteur ignore le groupe",
+            fix="pointer le groupe vers un prefab dont l'en-tete porte un Name"))
+
+    # Ecran F3 : 9 en-tetes de niveau maximum par categorie ; au-dela les
+    # noeuds restent places mais les derniers en-tetes ne sont pas dessines
+    # (vecu 04/12 : CV 11 niveaux -> 20/25 sans libelle, arbre « limite a 15 »).
+    tech_ko = scan_tech_tree_headers(root)
+    if tech_ko:
+        issues.append(LaunchIssue(
+            check="hygiene", path=f"Content/Configuration/{tech_ko[0][0]}",
+            line=0, severity="warning",
+            message=" ; ".join(f"{cat}: {det}" for _f, cat, det in tech_ko[:3])
+                    + f"{' ...' if len(tech_ko) > 3 else ''} — l'ecran F3 ne "
+                    "dessine que 9 en-tetes de niveau par categorie : les "
+                    "derniers niveaux n'ont pas de libelle (les noeuds, eux, "
+                    "sont places) — vecu 04/12 sur l'arbre CV",
+            fix="ramener les niveaux hors echelle (8, 11, 17...) sur l'echelle "
+                "du jeu 1/3/5/7/10/12/15/20/25, pour rester a 9 niveaux "
+                "distincts par categorie"))
+
+    # Variante (`TemplateRoot`) avec son propre Template : elle apparait
+    # deux fois dans le constructeur (objet craftable + choix au clic droit
+    # du bloc groupe), contrairement aux variantes T1. Vecu 04/12 : 23
+    # recettes T2 en trop.
+    var_ko = scan_template_variant_recipes(root)
+    if var_ko:
+        issues.append(LaunchIssue(
+            check="hygiene", path=f"Content/Configuration/{var_ko[0][0]}",
+            line=var_ko[0][1], severity="warning",
+            message=f"{len(var_ko)} template(s) craftent une VARIANTE "
+                    f"(`TemplateRoot`) au lieu du bloc groupe "
+                    f"({', '.join(v[2] for v in var_ko[:4])}"
+                    f"{' ...' if len(var_ko) > 4 else ''}) : double entree "
+                    f"dans le constructeur (craft separe + clic droit) — "
+                    f"vecu 04/12 sur les variantes de tourelles T2",
+            fix="supprimer ces Templates : seule la base (bloc groupe sans "
+                "TemplateRoot) doit avoir une recette, la variante herite "
+                "via TemplateRoot"))
 
     # Deux playfields SPATIAUX dans un meme secteur : jamais dans le corpus
     # vanille (0 sur 360). Le second fait creer au moteur un POI sans donnees
@@ -1507,7 +1789,8 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
     # IndexOutOfRangeException dans EcfFile.ParseLines, puis
     # NullReferenceException dans DeployPciture) sans nommer le fichier. ---
     from core.config_hygiene import (BASE_CONFIG, scan_container_slots,
-                                     scan_ecf_openline, scan_ecf_types,
+                                     scan_ecf_braces, scan_ecf_openline,
+                                     scan_ecf_types, scan_poi_near_range,
                                      scan_spawnzone_schema)
     from core.config_hygiene import scan_pda_sequences
     for fichier, ligne, cle in scan_pda_sequences(root):
@@ -1532,6 +1815,16 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                     "'SpawnZones:' commente par erreur)",
             fix="restaurer l'en-tete 'SpawnZones:' de ces items (ou supprimer "
                 "le bloc entier, jamais commenter une seule ligne d'en-tete)"))
+    for pfname, fichier, ligne, detail in scan_poi_near_range(root):
+        issues.append(LaunchIssue(
+            check="playfields", path=f"Playfields/{pfname}/{fichier}", line=ligne,
+            severity="warning",
+            message=f"`SpawnPOINearRange: {detail}` : Min superieur au Max — "
+                    f"le placeur lit le Min seul (anneau a distance fixe) ; "
+                    f"hors de la carte, le POI echoue apres 100/2000 essais "
+                    f"et ses enfants `SpawnPOINear` en cascade « could not be "
+                    f"placed » — vecu 04/12 sur GS_ConflictArid",
+            fix="ecrire [min, max] dans l'ordre (ex. [1500, 3500])"))
     # Materiau d'entite absent du MaterialConfig du scenario : le moteur ne
     # trouve aucune definition et retombe sur un comportement par defaut, sans
     # rien ecrire au log (vecu 12/11 : 24 entites en 'Mechanical').
@@ -1598,6 +1891,26 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                     "(« IndexOutOfRangeException » dans EcfFile.ParseLines) "
                     "puis le jeu crashe — vecu 12/11 avec des LootGroup",
             fix="recoller l'element sur la ligne du '{' : '{ +Type ...'"))
+    for fichier, ligne, detail in scan_ecf_braces(root):
+        trop = "fermante en trop" in detail
+        issues.append(LaunchIssue(
+            check="hygiene", path=f"Content/Configuration/{fichier}", line=ligne,
+            # une fermante en trop coupe la lecture du fichier ; un bloc
+            # laisse ouvert en fin de fichier est referme implicitement par le
+            # moteur (tolere, mais fatal si du contenu suit).
+            severity="error" if trop else "warning",
+            message=(f"accolade desequilibree ({detail}) : le chargeur logue "
+                     f"« ECF config Element contains an unexpected '}}' ... -- "
+                     f"ECF reading stopped » puis ignore le fichier ENTIER "
+                     f"(« Config file {Path(fichier).stem} missing ») — vecu "
+                     f"04/12 sur BAIConfig.ecf" if trop else
+                     f"accolade desequilibree ({detail}) : bloc laisse ouvert "
+                     f"en fin de fichier — le moteur le referme a l'EOF "
+                     f"(tolere aujourd'hui), mais un bloc non ferme au milieu "
+                     f"du fichier avale tous les suivants"),
+            fix="reparer la paire d'accolades du bloc (une accolade seule par "
+                "ligne, jamais supprimee sans sa paire), puis relancer "
+                "tools/prelaunch_check.py"))
     # la base de reference suit le `vanilla_content` transmis : sans jeu
     # installe (CI), le scan doit rester testable avec une base synthetique
     base_cfg = (Path(vanilla_content) / "Configuration" if vanilla_content
@@ -1786,9 +2099,15 @@ def _check_conflict(root: Path) -> list[LaunchIssue]:
 
     # --- economie : regime Starter_Dread applique partout, donc un playfield
     # sans gisement ET sans entree `Conflict*Mines` n'a plus AUCUNE ressource
-    # (impasse de progression ; la mine starter est censee couvrir le START) ---
+    # (impasse de progression ; la mine starter est censee couvrir le START).
+    # SEULEMENT si le regime de conflit est installe : la regle n'a de sens
+    # qu'apres pass_mine_pois (vecu 03/12 : fausse erreur sur un scenario
+    # vanille, 18 playfields sans gisement et sans mines Conflict).
+    pgroups = Path(root) / "Prefabs" / "_PoiGroupsConfig.yaml"
+    regime = ((Path(root) / "Prefabs" / "ConflictStarterMine.epb").is_file()
+              or (pgroups.is_file() and "Conflict" in _read_text(pgroups)))
     sans_ressource = []
-    for pf in cw.planet_playfields(root):
+    for pf in cw.planet_playfields(root) if regime else []:
         try:
             pf_txt = _read_text(Path(root) / "Playfields" / pf
                                 / "playfield_static.yaml")
@@ -1929,6 +2248,8 @@ def run_launch_checks(scenario_root: Path, vanilla_content: str = "") -> list[La
                                  prefab_groups | prefab_names
                                  | _index_setups(playfields_root),
                                  playfields_root.name))
+    issues.extend(_check_vessel_prefabs(playfields_root, prefab_names,
+                                        playfields_root.name))
 
     # --- mapping de blocs embarque des .epb vs config du scenario («
     # IdMapping: no name » du client, vecu 27/10 : 207 lignes) + bibliotheque

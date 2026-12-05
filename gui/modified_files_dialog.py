@@ -90,6 +90,14 @@ def _cached_hash(path: Path, root: Path, cache: dict, dirty: list) -> bytes:
     return h
 
 
+# Dossiers de la copie de travail qui NE PARTENT JAMAIS en production : ils
+# sont locaux au developpement (notes, plans, presentation Workshop, journal
+# des particularites). Le dossier de production est celui que le jeu charge
+# ET que l'upload Workshop empaquette : y laisser `docs/` publierait les
+# notes internes (demande 05/12).
+_SANS_SYNC_TOP = {"docs"}
+
+
 def list_changed_files(working_root: Path, source_root: Path):
     """Retourne [(chemin_copie, 'added'|'modified')] tries par chemin. Les
     fichiers presents seulement dans A sont ignores (suppressions
@@ -121,6 +129,8 @@ def list_changed_files(working_root: Path, source_root: Path):
         if path.name.lower().endswith('.yaml.bin'):
             continue          # cache compile du jeu : derive du yaml
         rel = path.relative_to(working_root)
+        if rel.parts and rel.parts[0].lower() in _SANS_SYNC_TOP:
+            continue          # docs locales : jamais publiees
         counterpart = Path(source_root) / rel
         if not counterpart.exists():
             changes.append((path, 'added'))

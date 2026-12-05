@@ -68,6 +68,26 @@ DIALOGUES_CSV = "Content/Configuration/Dialogues.csv"
 STARTER_MINE = ("ConflictStarterMine",)
 # Zirax est toujours dans le roster ; le groupe natif depend du playfield.
 ZIRAX_BASE = ("ConflictZiraxBases", "R2XenuMain", "R2XenuAuxT1")
+
+
+def _ancres_manquantes(scenario: Path) -> list:
+    """Groupes exiges par les missions et absents des playfields. Sans eux,
+    `NearPoi` ne se declenche jamais : chapitres morts (vecu 03/12 : la
+    passe conflit peut s'arreter sur un prefab manquant, pas celle-ci)."""
+    texte = ""
+    for path in (Path(scenario) / "Playfields").glob("*/*.yaml"):
+        try:
+            texte += read_text_raw(path)[0] + "\n"
+        except OSError:
+            continue
+    manque = []
+    if not any(re.search(r"GroupName:\s*" + g + r"\b", texte)
+               for g in STARTER_MINE):
+        manque.append(STARTER_MINE[0])
+    if not any(re.search(r"GroupName:\s*" + g + r"\b", texte)
+               for g in ZIRAX_BASE):
+        manque.append(ZIRAX_BASE[0])
+    return manque
 FACTIONS = ("Zirax", "Kriel", "Warlord", "Pirates", "TheLegacy", "Polaris",
             "Talon", "Farr", "UCH", "Wastelanders", "Colonists", "ARC",
             "Xenu", "Rados", "Epsilon", "Ghyst", "Serdu", "Abyssal",
@@ -909,6 +929,12 @@ def pass_frontline_arc(scenario: Path, apply: bool = False, store=None) -> dict:
         rep["edits"] = n_yaml + n_csv
         rep["details"].append("arc desactive : %d chapitre(s), %d ligne(s) CSV "
                               "retires" % (n_yaml, n_csv))
+        return rep
+    manque = _ancres_manquantes(scenario)
+    if manque:
+        rep["details"].append(
+            "ancrages absents des playfields : " + ", ".join(manque)
+            + " — chapitres non ecrits (NearPoi ne pourrait pas se declencher)")
         return rep
     nouveau, n_yaml = texte, 0
     for ms in MISSIONS:

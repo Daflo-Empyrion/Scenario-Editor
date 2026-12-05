@@ -79,12 +79,14 @@ _TIER_RE = re.compile(r"^(.*?T)(\d+)$")
 
 @dataclass
 class TemplateDef:
-    """Une recette : inputs [(nom, qte)], OutputCount, BaseItem, CraftTime."""
+    """Une recette : inputs [(nom, qte)], OutputCount, BaseItem, CraftTime,
+    stations visees (`Target`, absent = LargeC, vide = aucune)."""
     name: str
     inputs: List[Tuple[str, float]]
     output_count: int
     base_item: bool
     craft_time: float
+    targets: frozenset = frozenset()
 
 
 @dataclass
@@ -193,12 +195,20 @@ def _read_templates(doc: EcfDocument, out: Dict[str, TemplateDef]) -> None:
                     if k is not None:
                         q = _num(v)
                         inputs.append((k, float(q) if q is not None else 0.0))
+        brut = node.get_property("Target")
+        if brut is None:                     # absent = defaut moteur
+            cibles = frozenset({"LargeC"})
+        else:
+            cibles = frozenset(
+                x.strip() for x in str(brut).strip().strip('"').split(",")
+                if x.strip())
         out[name] = TemplateDef(
             name=name,
             inputs=inputs,
             output_count=max(1, int(_num(node.get_property("OutputCount")) or 1)),
             base_item=(node.get_property("BaseItem") or "").strip().lower() == "true",
             craft_time=_num(node.get_property("CraftTime")) or 0.0,
+            targets=cibles,
         )
 
 
@@ -463,6 +473,15 @@ def plan_recipes(idx: MarketIndex, report: MarketReport
     for e in report.entries:
         if e.status not in (FAMILLE, COUSIN, MATERIAU, ANCRAGE):
             continue
+        existant = idx.templates.get(e.name)
+        if existant is not None and existant.targets:
+            # Une recette CRAFTABLE existe deja : ne jamais en generer une
+            # seconde. `BatchBuildDevice` construit un dictionnaire
+            # `sortie -> template` PAR STATION ; deux templates de meme
+            # sortie sur une station commune = « same key » a chaque device
+            # (vecu 03/12 : 40 recettes dupliquees jusqu'a 5 fois).
+            skipped.append(f"{e.name}: template deja present")
+            continue
         if e.target is None or e.target <= 1:
             if e.price is not None and e.status != ANCRAGE:
                 skipped.append(f"{e.name}: cible <= 1 (placeholder ?)")
@@ -531,9 +550,20 @@ def _reaches(edges: Dict[str, List[str]], start: str, target: str) -> bool:
 def apply_recipes(plans: List[RecipePlan], root) -> Tuple[Path, int]:
     """Ecrit les recettes generees en fin de Templates.ecf (+Template,
     name-based, conventions du projet) : backup central du fichier avant,
-    ecriture atomique, revalidation par le parseur. Retourne (chemin, n)."""
+    ecriture atomique, revalidation par le parseur. Retourne (chemin, n).
+
+    Garde anti-doublon : un plan dont l'objet a DEJA un template craftable
+    est ignore (plans perimes : le fichier a pu changer depuis l'analyse).
+    """
     cdir = config_dir(root)
     path = cdir / "Templates.ecf"
+    existants: Dict[str, TemplateDef] = {}
+    if path.is_file():
+        _read_templates(parse_ecf_file(path), existants)
+    plans = [pl for pl in plans
+             if not (pl.name in existants and existants[pl.name].targets)]
+    if not plans:
+        return path, 0
     central_backup(path, "market_recipes")
     blocks = []
     for pl in plans:

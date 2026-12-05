@@ -467,3 +467,36 @@ def test_plan_and_apply_generated_recipe(tmp_path, monkeypatch):
     assert e.status == FABRIQUABLE and e.target == 150
     plans2, _s = plan_recipes(idx2, rep2)
     assert all(p.name != "OldPistol" for p in plans2)
+
+
+def test_plan_never_duplicates_an_existing_recipe(tmp_path):
+    """Vecu 03/12 : « Générer les recettes » proposait des objets qui
+    avaient DEJA un template (ingredient sans prix -> statut famille) et en
+    ajoutait une copie a chaque clic (40 objets, jusqu'a 5 copies). Deux
+    templates de la meme sortie sur une station commune = « same key » au
+    chargement des devices."""
+    from core.market_balance import plan_recipes
+    idx, _van, rep = _report(tmp_path)
+    plans, skipped = plan_recipes(idx, rep)
+    noms = {p.name for p in plans}
+    assert "LaserT2" in noms                       # sans template : propose
+    for deja in ("MachineT2", "LoopA", "IronIngot"):
+        assert deja not in noms, deja
+    assert "MachineT2: template deja present" in skipped
+
+
+def test_apply_recipes_refuses_a_stale_plan_for_existing_template(
+        tmp_path, monkeypatch):
+    """Garde de apply_recipes : un plan calcule avant que le template
+    n'existe est ignore (le fichier n'est pas touche)."""
+    from core.market_balance import RecipePlan, apply_recipes
+    root, _van = _scenario(tmp_path)
+    monkeypatch.setattr("core.market_balance.central_backup",
+                        lambda path, kind: tmp_path / "bak" / path.name)
+    tpath = root / "Content" / "Configuration" / "Templates.ecf"
+    before = tpath.read_bytes()
+    plan = RecipePlan(name="MachineT2", target=500, craft_time=10,
+                      inputs=[("IronIngot", 2)], source="Machine")
+    path, n = apply_recipes([plan], root)
+    assert path == tpath and n == 0
+    assert tpath.read_bytes() == before

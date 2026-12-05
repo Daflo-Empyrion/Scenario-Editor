@@ -75,6 +75,20 @@ class ProductionSyncDialog(QDialog):
         self.hint_label.setWordWrap(True)
         lay.addWidget(self.hint_label)
 
+        # CE QU'EST ce dossier + le piege Workshop (demande 05/12) : sans ce
+        # texte, un dossier renomme `<nom>__<ID>` par le jeu passe pour une
+        # erreur, et s'abonner a son propre item casse les mises a jour.
+        self.explain_label = QLabel(t("prodsync.explain"))
+        self.explain_label.setWordWrap(True)
+        self.explain_label.setStyleSheet("color: #9fb3c8;")
+        lay.addWidget(self.explain_label)
+        self.warn_label = QLabel(t("prodsync.workshop_warn"))
+        self.warn_label.setWordWrap(True)
+        self.warn_label.setStyleSheet("color: #ffb86b;")
+        lay.addWidget(self.warn_label)
+        self.btn_browse.setToolTip(t("prodsync.browse_tip"))
+        self.target_edit.textChanged.connect(self._check_target)
+
         self.files_label = QLabel(t("prodsync.scanning"))
         lay.addWidget(self.files_label)
         self.list_files = QListWidget()
@@ -230,8 +244,10 @@ class ProductionSyncDialog(QDialog):
         from core.settings import get_production_scenario_path
         target = get_production_scenario_path(str(self._working_root))
         if target and Path(target).is_dir():
+            self.hint_label.setStyleSheet("color: gray;")
             self.target_edit.setText(target)
             self.hint_label.setText(t("prodsync.hint_saved"))
+            self._check_target()
             return
         from core.settings import get_vanilla_content_path
         guess = find_default_production_root(get_vanilla_content_path(),
@@ -241,6 +257,25 @@ class ProductionSyncDialog(QDialog):
             self.hint_label.setText(t("prodsync.hint_detected"))
         else:
             self.hint_label.setText(t("prodsync.hint_manual"))
+        # l'ID Workshop prime sur le message de detection (dossier renomme
+        # `<nom>__<ID>` par le jeu apres publication)
+        self._check_target()
+
+    def _check_target(self):
+        """Verifie le dossier choisi et affiche l'ID Workshop s'il existe."""
+        import re as _re
+        chemin = self.target_edit.text().strip()
+        if not chemin:
+            return
+        p = Path(chemin)
+        m = _re.search(r"__(\d{6,})$", p.name)
+        if m:
+            self.hint_label.setStyleSheet("color: gray;")
+            self.hint_label.setText(t("prodsync.workshop_id", n=m.group(1)))
+        if p.is_dir() and not ((p / "Content").is_dir()
+                               or (p / "Playfields").is_dir()):
+            self.hint_label.setStyleSheet("color: #ff7070;")
+            self.hint_label.setText(t("prodsync.not_scenario"))
 
     def _pick_target(self):
         start = self.target_edit.text() or str(self._working_root or ".")
@@ -248,6 +283,7 @@ class ProductionSyncDialog(QDialog):
                                                   start)
         if chosen:
             self.target_edit.setText(chosen)
+            self._check_target()
             self._scan()
 
     def has_files(self) -> bool:

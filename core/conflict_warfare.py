@@ -199,16 +199,14 @@ _STARTER_MINE = ("ConflictStarterMine",
 # ne sait pas laquelle joue.
 STARTER_MINE_MUSIC = "Tempest"
 _STARTER_ORES = ("IronResource:1-3", "CopperResource:1-2")
-# Mines hostiles : plus de drones et regeneration plus rapide (raider doit
-# rapporter) ; alliees : plus calmes.
+# Mines hostiles : plus de drones que les alliees (le raider doit rapporter).
 # RegenAfter est en MINUTES de TEMPS DE JEU (colonne `gametime`, ulong) :
-# le compteur est GELÉ hors session — une valeur de 360 ne se déclenche qu'après
-# 6 h de jeu cumulées. Valeurs calées sur une session de 2-3 h : le risque
-# paie plus vite que la mine alliée.
+# 4 320 = 72 h, la politique de `core/regen_policy.py` (le minerai ne vient
+# que des POI : sans cycle, la progression s'arrete).
 _MINE_DEFENSE = {True: {"prob": 0.6, "drones": (3, 5), "reserve": 6,
-                        "regen": 90},       # hostile : 1 h 30 de jeu
+                        "regen": 4320},
                  False: {"prob": 0.4, "drones": (2, 3), "reserve": 4,
-                         "regen": 180}}      # alliee : 3 h de jeu
+                         "regen": 4320}}
 _MINE_FALLBACK = "BA_CivilMiningHub"
 _MINE_PREFABS = {
     "Zirax": "BA_CivilMiningHub",
@@ -348,6 +346,9 @@ def _declares(text: str, gname: str) -> bool:
 # sur le nom du playfield : stable d'un run a l'autre, et toutes les
 # factions existent quelque part dans la galaxie.
 _ROSTER_SIZE = {"planet": 8, "moon": 6}
+# Factions bleues/vertes (Factions.ecf) : au moins une par roster, sinon un
+# systeme Zirax n'affiche que du rouge (vecu 02/12, EZOCM I).
+_BLUE_GREEN = ("Talon", "Polaris", "UCH", "Trader")
 
 
 def _playfield_kind(text: str) -> str:
@@ -355,35 +356,94 @@ def _playfield_kind(text: str) -> str:
     return m.group(1).lower() if m else "planet"
 
 
-def _roster(name: str, text: str) -> tuple:
-    """Factions retenues pour ce playfield (Zirax toujours present)."""
-    size = _ROSTER_SIZE.get(_playfield_kind(text), 8)
+def _playfield_planet_size(scenario: Path, pfname: str) -> int | None:
+    """Taille MINIMALE de la planete template (`PlanetSize: SizeRange` du
+    playfield_dynamic.yaml). Un template 3-4 sert aussi des instances
+    taille 3 : on prend le minimum pour que le roster tienne partout."""
+    path = Path(scenario) / "Playfields" / pfname / "playfield_dynamic.yaml"
+    if not path.is_file():
+        return None
+    text, _ = read_text_raw(path)
+    m = re.search(r"(?ms)^PlanetSize:\s*\n\s*SizeRange:\s*\[([^\]]+)\]",
+                  text)
+    if not m:
+        return None
+    try:
+        tailles = [int(x.strip()) for x in m.group(1).split(",")]
+    except ValueError:
+        return None
+    return min(tailles) if tailles else None
+
+
+def _roster_size_for(taille: int | None, kind: str) -> int:
+    cap = _ROSTER_SIZE.get(kind, 8)
+    if taille is None:
+        return cap
+    if taille <= 2:
+        return min(cap, 4)
+    return cap
+
+
+def _avoid_for(taille: int | None) -> dict:
+    """Distances d'evitement du START : une planete taille 2 ne peut pas
+    garder 8 bases a 1500 m du pod (vecu 02/12, Ioenav : 1 base sur 8).
+    Taille 3+ : recette d'origine (1500/900), prouvee sur Contact Point
+    Alpha (8 bases posees)."""
+    if taille is not None and taille <= 2:
+        return {"hostile": 500, "ally": 300}
+    return _POI_AVOID
+
+
+def _roster(name: str, text: str, size: int | None = None) -> tuple:
+    """Factions retenues : Zirax + TOUTES les factions bleues/vertes
+    disponibles (Talon, Polaris, UCH, Trader), puis le reste par tirage
+    deterministe. Demande Daflo (02/12) : plus d'allies visibles sur la
+    carte, pas seulement une faction bleue/verte. Sur une planete taille 2
+    (roster 4), on garde Zirax + 3 bleues/vertes."""
+    if size is None:
+        size = _ROSTER_SIZE.get(_playfield_kind(text), 8)
     factions = list(_active_factions())
     zirax = next((f for f in factions if f[0] == "Zirax"), None)
     pool = [f for f in factions if f[0] != "Zirax"]
-    if zirax is not None and size > 1:
-        pool = sorted(pool, key=lambda f: hashlib.sha256(
-            (name + "|" + f[0]).encode("utf-8")).hexdigest())
-        picked = [zirax] + pool[:size - 1]
-    else:
-        picked = pool[:size]
+
+    def _key(entree):
+        return hashlib.sha256(
+            (name + "|" + entree[0]).encode("utf-8")).hexdigest()
+
+    hasard = sorted(pool, key=_key)
+    bleus = [f for f in hasard if f[0] in _BLUE_GREEN]
+    autres = [f for f in hasard if f[0] not in _BLUE_GREEN]
+    tete = [zirax] if zirax is not None and size > 1 else []
+    choisis_bleus = bleus[:max(size - len(tete), 0)]
+    reste = max(size - len(tete) - len(choisis_bleus), 0)
+    picked = tete + choisis_bleus + autres[:reste]
     return tuple(sorted(picked, key=lambda f: f[0]))
 
 
-def _entry_groups(text: str, name: str) -> tuple:
+def _entry_groups(text: str, name: str, size: int | None = None) -> tuple:
     """(groupe, faction, hostile) retenus pour CE playfield : groupe natif
     s'il est déjà déclaré, sinon le pool de la faction."""
     out = []
-    for faction, natives, hostile in _roster(name, text):
+    for faction, natives, hostile in _roster(name, text, size):
         gname = next((n for n in natives if _declares(text, n)), _pool(faction))
         out.append((gname, faction, hostile))
     return tuple(out)
 
 
-def _poi_entries_block(groups: tuple, style: dict) -> str:
+def _poi_entries_block(groups: tuple, style: dict,
+                       avoid: dict | None = None) -> str:
     e, c = style["entry"], style["cont"]
-    tail = c + "Properties:\n" + style["item"] + "Key: RegenAfter\n" \
-        + style["val"] + "Value: 720\n"
+    avoid = avoid or _POI_AVOID
+    # `Discovery: False` : la base est visible sur la carte des l'arrivee
+    # (comme les mines). Sans elle, le joueur ne voit que les POI natifs
+    # deja decouverts et le conflit reste invisible (vecu 02/12).
+    # `RegenAfter: 0` : politique 03/12 (monde fini). Le cycle court du CPA
+    # est pose par `core/regen_policy.py`, jamais par la passe de conflit.
+    tail = (c + "Properties:\n"
+            + style["item"] + "Key: Discovery\n"
+            + style["val"] + "Value: False\n"
+            + style["item"] + "Key: RegenAfter\n"
+            + style["val"] + "Value: 0\n")
     out = []
     # Base de drones : SANS elle, aucun drone sur la planete (les POI
     # defendus d'Arid_V2 sont poses SpawnPOINear: [R2DroneBase] et le
@@ -391,6 +451,7 @@ def _poi_entries_block(groups: tuple, style: dict) -> str:
     out.append(
         e + "GroupName: R2DroneBase\n"
         + c + "Faction: Zirax\n"
+        + c + "FactionTerritory: [All]\n"
         + c + "IsImportant: True\n"
         + c + "CountMinMax: [ 1, 1 ]\n"
         + c + "DroneProb: 1.0\n"
@@ -401,14 +462,19 @@ def _poi_entries_block(groups: tuple, style: dict) -> str:
         + c + "SpawnPOIAvoidDistance: 4000\n"
         + tail)
     for gname, faction, hostile in groups:
-        dist = _POI_AVOID["hostile" if hostile else "ally"]
+        dist = avoid["hostile" if hostile else "ally"]
         out.append(
             e + "GroupName: " + gname + "\n"
             + c + "Faction: " + faction + "\n"
-            # PAS de `FactionTerritory: [All]` : teste le 23/11, il perturbe
-            # la carte de territoires et fait echouer les POI natifs (Talon
-            # d'Akua : mission settlement, archery, guard tower x5).
-            # IsImportant : 2000 essais au lieu de 100 (decompile SSG).
+            # La base ne revendique PAS de territoire, comme les mines : 8
+            # bases par planete qui reclament bloquaient les POI natifs
+            # (meme correctif que les mines le 23/11).
+            + c + "Territory: False\n"
+            # `[All]` contourne le filtre galactique : sans lui, le moteur
+            # ignore les factions non autorisees dans le systeme (vecu 02/12,
+            # EZOCM I : 4 bases sur 8). Safe ici car Territory: False ; les
+            # homeworlds sont exclus de la passe (wrapper).
+            + c + "FactionTerritory: [All]\n"
             + c + "IsImportant: True\n"
             # relie la base a son stock de drones (schema GS_ConflictArid)
             + c + "DroneBaseSetup: "
@@ -429,20 +495,28 @@ def _poi_entries_block(groups: tuple, style: dict) -> str:
 # L'ancre n'est plus figée : c'est le groupe de la faction retenu pour le
 # playfield (natif ou pool), sinon le patrouilleur visait un POI absent.
 # ---------------------------------------------------------------------------
+# Prefabs du JEU et drones de la vanille : les anciens noms RE2
+# (`R2PV_ZiraxCutter01`, `R2OPV_PolarisCutter01`, `ROPV_*`,
+# `OPV_ARCBronco` + escorte `DroneHoverZiraxLaser`) n'existent pas dans
+# Frontier-FR (vecu 03/12 : ~600 references mortes, invisibles au prelaunch).
 _VESSELS = (
-    ("R2PV_ZiraxCutter01", "Zirax", 300, "DroneHoverZiraxLaser", 20),
-    ("R2OPV_PolarisCutter01", "Polaris", 200, "DroneSmallPolarisLaser", 12),
-    ("ROPV_KrielAccipiter", "Kriel", 300, "DroneSmallFast01Rocket", 14),
-    ("ROPV_WarlordPhoenix", "Warlord", 300, "DroneSmallFast01Minigun", 14),
-    ("ROPV_PiratesDreadmaw", "Pirates", 300, "DroneSmallFast01Rocket", 14),
-    ("R2OPV_LegacyInfector01", "TheLegacy", 300, "DroneSmallFast01Rocket", 12),
+    ("OPV_ZiraxCorvette3C", "Zirax", 300, "DroneSmallZiraxMinigun", 20),
+    ("OPV_PolarisCorvetteKF762", "Polaris", 200, "DroneSmallPolarisLaser", 12),
+    ("OPV_KrielAccipiter", "Kriel", 300, "DroneSmallFast01Rocket", 14),
+    ("OPV_WarlordPhoenix", "Warlord", 300, "DroneSmallFast01Minigun", 14),
+    ("OPV_PiratesDreadmaw", "Pirates", 300, "DroneSmallFast01Rocket", 14),
+    ("OPV_LegacyInfectorO", "TheLegacy", 300, "DroneSmallFast01Rocket", 12),
     ("OPVs_TalonarModScoutPlayer", "Talon", 200, "DroneSmallFast01Minigun", 12),
-    ("ROPV_FarrGuardian", "Farr", 200, "DroneSmallFast01Minigun", 12),
+    ("OPV_FarrGuardian", "Farr", 200, "DroneSmallFast01Minigun", 12),
     ("OPV_UCHDestroyer", "UCH", 200, "DroneSmallFast01Minigun", 12),
     ("OPV_WastelandersEnforcer", "Wastelanders", 200, "DroneSmallFast01Minigun", 12),
     ("OPV_ColonistsJLNMAC", "Colonists", 200, "DroneSmallFast01Minigun", 12),
-    ("OPV_ARCBronco", "ARC", 200, "DroneSmallFast01Minigun", 12),
+    ("OPV_ARCSlayer", "ARC", 200, "DroneSmallFast01Minigun", 12),
 )
+
+# Arrivee differee (secondes) : factions d'embuscade (levier vanilla
+# `PauseTimeOnStart`, 0 usage dans Frontier avant le 03/12).
+_VESSEL_PAUSE = {"Warlord": "60", "ARC": "90"}
 
 # patrouilleurs de l'extension total war (voir TOTAL_WAR)
 _VESSELS_EXTRA = (
@@ -452,21 +526,30 @@ _VESSELS_EXTRA = (
     ("OPV_TraderHeavy", "Trader", 200, "DroneSmallFast01Minigun", 11),
 )
 
-def _vessel_items(groups: tuple) -> list:
-    """Blocs PlanetVessels, ancrés sur le groupe retenu pour chaque faction."""
+def _vessel_items(groups: tuple, prefabs=None) -> list:
+    """Blocs PlanetVessels, ancrés sur le groupe retenu pour chaque faction.
+    `prefabs` = noms de prefabs disponibles (scenario + vanille) : un
+    patrouilleur absent n'est pas ecrit (sinon il ne spawn jamais)."""
     anchor_of = {faction: gname for gname, faction, _ in groups}
     roster = set(anchor_of)
     out = []
     for name, faction, dist, drone, speed in _active_vessels():
         if faction not in roster:
             continue
+        if prefabs is not None and name not in prefabs:
+            continue
         anchor = anchor_of.get(faction, _pool(faction))
+        # `PauseTimeOnStart` (secondes) : arrivee differee des patrouilleurs
+        # d'embuscade (levier vanilla, 0 usage dans Frontier).
+        pause = _VESSEL_PAUSE.get(faction)
         out.append(
             "              - Name: " + name + "\n"
             "                Faction: " + faction + "\n"
             "                CountMinMax: [1, 1]\n"
             "                FixedMaxSpeed: " + str(speed) + "\n"
-            "                DelayBetweenRespawn: 1200\n"
+            + ("                PauseTimeOnStart: " + pause + "\n"
+               if pause else "")
+            + "                DelayBetweenRespawn: 1200\n"
             "                DelayBeforeSelfDestruction: 1200\n"
             "                IsRespawnAfterDestruction: False\n"
             "                RangePatrolTask:\n"
@@ -532,6 +615,10 @@ _RETIRED_VESSELS = (
     "CV_KrielAccipiter", "CV_WarlordHoplite", "OPV_PiratesCorvetteT1A",
     "OPV_LegacyDecimator", "CV_TalonArGuardian", "Eden_OPV_FarrHQ1",
     "CV_UCH001Hyperion", "CV_ArcBronco", "R2OPV_PolarisCorvette01",
+    # prefabs RE2 du modele d'origine, absents de Frontier-FR (03/12)
+    "R2PV_ZiraxCutter01", "R2OPV_PolarisCutter01", "ROPV_KrielAccipiter",
+    "ROPV_WarlordPhoenix", "ROPV_PiratesDreadmaw", "R2OPV_LegacyInfector01",
+    "ROPV_FarrGuardian", "OPV_ARCBronco",
     # extension total war
     "PV_EpsilonPatrolVessel1", "PV_GhystPatrolVessel3",
     "PV_SerduCutterT2", "OPV_TraderHeavy",
@@ -718,15 +805,44 @@ def _poi_zone(text: str, style: dict) -> tuple:
     return m, (m.end() + end.start() if end else len(text))
 
 
+def _entry_stop(style: dict) -> str:
+    return (r"(?!(?:[ \t]*-[ \t]+)GroupName:| {0,%d}[A-Za-z_]\w*:)"
+            % (max(len(style["cont"]) - 1, 0)))
+
+
 def _entry_block_pat(style: dict, gname: str):
     """Motif d'un bloc d'entrée POI : de `- GroupName: <gname>` jusqu'à
     l'entrée suivante ou une clé moins indentée — les sous-listes
     (`- Key:` / `Value:`) sont INCLUSES, sinon leurs queues restent
     orphelines et cassent le YAML (`did not find expected key`)."""
-    stop = r"(?!(?:[ \t]*-[ \t]+)GroupName:| {0,%d}[A-Za-z_]\w*:)" % (
-        max(len(style["cont"]) - 1, 0))
     return re.compile(r"(?m)^" + re.escape(style["entry"]) + r"GroupName: "
-                      + re.escape(gname) + r"[^\n]*\n(?:" + stop + r"[^\n]*\n)*")
+                      + re.escape(gname) + r"[^\n]*\n(?:"
+                      + _entry_stop(style) + r"[^\n]*\n)*")
+
+
+def _zone_entry_pat(style: dict):
+    """Comme `_entry_block_pat`, mais pour TOUTE entrée (le nom est capturé)."""
+    return re.compile(r"(?m)^" + re.escape(style["entry"])
+                      + r"GroupName: ([\w-]+)[^\n]*\n(?:"
+                      + _entry_stop(style) + r"[^\n]*\n)*")
+
+
+def _start_cluster_end(zone: str, style: dict, est_nous) -> int | None:
+    """Fin du cluster de DÉPART : la suite d'entrées étrangères consécutives
+    qui référencent START (`SpawnPOINear`/`SpawnPOIAvoid`). Insérer nos
+    bases après ce cluster leur donne le premier choix de terrain sans
+    tomber sur le NPE du RandomPlacer (START pas encore posé). None si le
+    playfield n'a pas de cluster START."""
+    fin = None
+    for mo in _zone_entry_pat(style).finditer(zone):
+        if est_nous(mo.group(1)):
+            continue
+        if re.search(r"(?:SpawnPOINear|SpawnPOIAvoid):[^\n]*\bSTART\b",
+                     mo.group(0)):
+            fin = mo.end()
+        else:
+            break
+    return fin
 
 
 def _remove_pois(text: str, groupnames: tuple, style: dict = None) -> tuple:
@@ -741,9 +857,11 @@ def _remove_pois(text: str, groupnames: tuple, style: dict = None) -> tuple:
 
 
 def _ensure_pois(text: str, block: str) -> tuple:
-    """Insère nos entrées POIs EN FIN de la liste Random: — jamais en tête
-    (SpawnPOIAvoid [START] serait traité avant que START existe : NPE du
-    RandomPlacer) et jamais après la fin de section (GroupName dans
+    """Insère nos entrées POIs JUSTE APRÈS le cluster de départ (les entrées
+    natives qui référencent START) — jamais en tête (`SpawnPOIAvoid [START]`
+    serait traité avant que START existe : NPE du RandomPlacer), jamais en
+    fin de liste (elles y échouent quand le remplissage a déjà pris les
+    emplacements) et jamais après la fin de section (GroupName dans
     FixedPlayerStart : crash PoiData+PlayerStartData).
     Le style d'indentation est celui du playfield, cf. `_poi_style`.
     Auto-réparation : un GroupName présent avec un texte différent est
@@ -786,19 +904,31 @@ def _ensure_pois(text: str, block: str) -> tuple:
         return gname in nos or gname.startswith("Conflict") \
             or gname == "R2DroneBase"
 
-    dans_zone = [(mo.start(), mo.group(1)) for mo in re.finditer(
-        r"(?m)^" + re.escape(style["entry"]) + r"GroupName: ([\w-]+)", zone)]
+    dans_zone = [(mo.start(), mo.end(), mo.group(1))
+                 for mo in _zone_entry_pat(style).finditer(zone)]
     derniere_etrangere = max(
-        (p for p, g in dans_zone if not _a_nous(g)), default=-1)
+        (p for p, _e, g in dans_zone if not _a_nous(g)), default=-1)
     premiere_notre = min(
-        (p for p, g in dans_zone if _a_nous(g)), default=-1)
-    ordre_ok = premiere_notre >= 0 and premiere_notre > derniere_etrangere
+        (p for p, _e, g in dans_zone if g in nos), default=-1)
+    derniere_notre = max(
+        (p for p, _e, g in dans_zone if g in nos), default=-1)
+    ancre = _start_cluster_end(zone, style, _a_nous)
+    if ancre is not None:
+        # Nos bases vivent JUSTE APRES le cluster de depart : elles ont le
+        # premier choix de terrain (sinon, en fin de liste, elles echouent
+        # quand le remplissage a deja pris les emplacements — vecu 02/12,
+        # 5 bases de faction non posees sur Contact Point Alpha).
+        entre_deux = any(ancre < p < derniere_notre
+                         for p, _e, g in dans_zone if not _a_nous(g))
+        ordre_ok = premiere_notre >= ancre and not entre_deux
+    else:
+        ordre_ok = premiere_notre >= 0 and premiere_notre > derniere_etrangere
     if not missing and ordre_ok:
         return text, n_stray
-    if missing:
-        todo = [(gn, e) for gn, e in zip(gnames, entries) if e + "\n" not in text]
-    else:
-        todo = list(zip(gnames, entries))
+    # Toute modification (entrée manquante OU bloc mal placé) retire et
+    # réinsère le bloc ENTIER : insérer seulement les manquantes au point
+    # d'ancrage séparait `R2DroneBase` des bases (vecu 02/12, Onyx).
+    todo = list(zip(gnames, entries))
     text, removed = _remove_pois(text, tuple(gn for gn, _ in todo), style)
     m, zone_end = _poi_zone(text, style)
     if m is None:
@@ -806,7 +936,13 @@ def _ensure_pois(text: str, block: str) -> tuple:
     zone_content = text[m.end():zone_end]
     after = text[zone_end:]
     joined = "\n\n".join(e.rstrip("\n") for _, e in todo) + "\n\n"
-    return (text[:m.end()] + zone_content.rstrip("\n") + "\n\n" + joined + after,
+    ancre = _start_cluster_end(zone_content, style, _a_nous)
+    if ancre is None:
+        zone_content = zone_content.rstrip("\n") + "\n\n" + joined
+    else:
+        zone_content = (zone_content[:ancre].rstrip("\n") + "\n\n" + joined
+                        + zone_content[ancre:].lstrip("\n"))
+    return (text[:m.end()] + zone_content + after,
             removed + len(todo))
 
 
@@ -1203,9 +1339,14 @@ _NPC_ALIASES = {"MechanoidMinigun": "Mechanoid", "MechanoidFlak": "Mechanoid",
 
 def _ensure_npc_aliases(text: str) -> tuple:
     """Ajoute les alias d'EClass manquants (Ref vers un EClass existant).
-    Idempotent."""
+    Idempotent. Sans la classe Ref dans CE scenario, l'alias serait aussi
+    injouable que le nom d'origine : il n'est pas ajoute."""
+    def declare(nom: str) -> bool:
+        return bool(re.search(r"(?m)^\{ *\+?Entity Name: *" + nom + r"\b",
+                              text))
+
     missing = [(n, t) for n, t in _NPC_ALIASES.items()
-               if not re.search(r"(?m)^\{ *\+?Entity Name: *" + n + r"\b", text)]
+               if not declare(n) and declare(t)]
     if not missing:
         return text, 0
     add = "".join("{ Entity Name: " + n + ", Ref: " + t + "\n}\n" for n, t in missing)
@@ -1262,6 +1403,11 @@ def pass_faction_conflict(scenario: Path, apply: bool = False, store=None,
     le déclare déjà, sinon le pool `Conflict<Faction>Bases`. Les
     patrouilleurs suivent le groupe retenu pour leur faction."""
     rep = {"id": "faction_conflict", "edits": 0, "files": 0, "details": []}
+    prefabs = scenario_prefab_names(scenario)
+    absents = [v[0] for v in _active_vessels() if v[0] not in prefabs]
+    if absents:
+        rep["details"].append(
+            "vaisseaux ignores (prefab absent) : " + ", ".join(absents))
     pgroups_path = scenario / "Prefabs" / "_PoiGroupsConfig.yaml"
     missing = missing_pool_prefabs(scenario)
     if missing:
@@ -1286,7 +1432,10 @@ def pass_faction_conflict(scenario: Path, apply: bool = False, store=None,
         if not re.search(r"(?m)^POIs:", text):
             rep["details"].append(f"{pfname} : sans bloc POIs (ignore)")
             continue
-        groups = _entry_groups(text, pfname)
+        taille = _playfield_planet_size(scenario, pfname)
+        size = _roster_size_for(taille, _playfield_kind(text))
+        avoid = _avoid_for(taille)
+        groups = _entry_groups(text, pfname, size)
         before_keys = set(re.findall(r"(?m)^([A-Za-z_]\w*):", text))
         if len(re.findall(r"(?m)^POIs:", text)) > 1:
             rep["details"].append(
@@ -1299,14 +1448,23 @@ def pass_faction_conflict(scenario: Path, apply: bool = False, store=None,
         our_pools = {_pool(f) for f, _, _ in _active_factions()}
         retired_g = tuple(sorted(our_pools - used))
         text, k_rm = _remove_pois(text, retired_g)
+        # Roster reduit (petites planetes) : retirer aussi les MINES des
+        # factions sorties du roster, sinon elles restent (la passe mines
+        # est bloquee par des prefabs manquants et ne les nettoie pas).
+        roster_f = {f for _, f, _ in groups}
+        retired_m = tuple(sorted(_mine_pool(f) for f, _, _ in _active_factions()
+                                 if f not in roster_f))
+        text, k_rm2 = _remove_pois(text, retired_m)
+        k_rm += k_rm2
         # UN SEUL bloc pour tout le tail « conflit » : bases + mines. Deux
         # passes qui insèrent chacune leur bloc dans la même liste se
         # reclassaient mutuellement a chaque run (vecu 11/11 : 1160 edits).
         style = _poi_style(text)
-        bloc = _poi_entries_block(groups, style)
+        bloc = _poi_entries_block(groups, style, avoid)
         if MINE_POIS and not mine_prefabs_manquants(scenario):
             bloc += "\n" + _mine_entries_block(
-                [(f, h) for _, f, h in groups], style, _start_anchor(text))
+                [(f, h) for _, f, h in groups], style, _start_anchor(text),
+                avoid)
         text, k_move = _ensure_pois(text, bloc)
         roster = {f for _, f, _ in groups}
         retired_v = tuple(n for n in _RETIRED_VESSELS
@@ -1315,7 +1473,7 @@ def pass_faction_conflict(scenario: Path, apply: bool = False, store=None,
         text, k_r = _remove_vessels(text, retired_v)
         # DroneBaseSetup AVANT les vaisseaux : ceux-ci s'y rattachent
         text, k_ds = _ensure_drone_setup(text)
-        text, k_v = _ensure_vessels(text, _vessel_items(groups))
+        text, k_v = _ensure_vessels(text, _vessel_items(groups, prefabs))
         text, k_s = _ensure_spawn_entries(text, _spawn_entries())
         # garde-fou : aucune section de niveau 0 ne doit disparaître
         lost = sorted(before_keys - set(re.findall(r"(?m)^([A-Za-z_]\w*):", text)))
@@ -1380,17 +1538,60 @@ SPACE_VESSEL_COUNT = (1, 3)
 SPACE_VESSEL_RADIUS = (1500, 3500)
 SPACE_VESSEL_PURSUIT = 8000
 
+# Classes du JEU (vanille), par faction. Les noms RE2 d'origine
+# (`DroneSpaceZiraxLaser/Plasma`, `...PolarisBeamLaser`, `...TraderRailgun`)
+# n'existent pas dans la vanille ; ecrits dans Frontier-FR faute de controle,
+# le jeu ne pouvait pas les resoudre (vecu 03/12 : 494 references mortes).
 _SPACE_DRONES = {
-    "Zirax": ("DroneSpaceZiraxLaser", "DroneSpaceZiraxPlasma",
+    "Zirax": ("DroneSpaceZiraxArtillery", "DroneSpaceZiraxCannon",
               "DroneSpaceZiraxRocket"),
     "Pirates": ("DroneSpacePiratesEMP", "DroneSpacePiratesSwarmRocket"),
-    "Polaris": ("DroneSpacePolarisLaser", "DroneSpacePolarisBeamLaser"),
+    "Polaris": ("DroneSpacePolarisLaser", "DroneSpacePolarisLaserBolt"),
     "Kriel": ("DroneSpaceKrielRailgun",),
     "TheLegacy": ("DroneSpaceLegacyAntiProton",),
-    "Trader": ("DroneSpaceTraderPlasmaRocket", "DroneSpaceTraderRailgun"),
+    "Trader": ("DroneSpaceTraderPlasma", "DroneSpaceTraderPlasmaRocket"),
 }
-_SPACE_DRONE_FALLBACK = "Eden_SpaceDroneBanditT1"
+# Repli des factions sans drone dedie. Un scenario ne definit pas forcement
+# toutes ces classes (Frontier-FR n'a aucune classe Eden_* de RE2-FR) : on ne
+# garde que celles presentes dans SON EClassConfig.
+_SPACE_DRONE_BLUE = ("DroneSpacePolarisLaser", "DroneSpacePolarisLaserBolt")
+_SPACE_DRONE_HOSTILE = ("DroneSpaceZiraxRocket", "DroneSpaceZiraxCannon",
+                        "DroneSpaceZiraxArtillery")
 _SPACE_SHIP_FALLBACK = "OPV_Cyrano"
+
+
+def scenario_entity_classes(scenario: Path):
+    """Classes d'entites definies par le scenario, ou None si son
+    EClassConfig est absent (aucun filtrage possible)."""
+    path = Path(scenario) / "Content" / "Configuration" / "EClassConfig.ecf"
+    if not path.is_file():
+        return None
+    return set(re.findall(r"\{\s*\+?Entity Name:\s*([A-Za-z0-9_]+)",
+                          read_text_raw(path)[0]))
+
+
+def scenario_prefab_names(scenario: Path) -> set:
+    """Prefabs disponibles pour le scenario : son dossier Prefabs + celui du
+    jeu (les playfields peuvent citer les deux)."""
+    roots = [Path(scenario) / "Prefabs"]
+    try:
+        from core.config_hygiene import BASE_CONFIG
+        roots.append(Path(BASE_CONFIG).parent / "Prefabs")
+    except Exception:          # pas d'install detectee : scenario seul
+        pass
+    return {p.stem for r in roots if r.is_dir() for p in r.glob("*.epb")}
+
+
+def _space_drone_names(faction: str, classes=None) -> tuple:
+    """Classes de drone a ecrire pour la faction, filtrees sur celles du
+    scenario. Vide = rien a ecrire (le bloc est retire, jamais laisse mort)."""
+    names = _SPACE_DRONES.get(faction)
+    if not names:
+        names = (_SPACE_DRONE_BLUE if faction in _BLUE_GREEN
+                 else _SPACE_DRONE_HOSTILE)
+    if classes is None:
+        return tuple(names)
+    return tuple(n for n in names if n in classes)
 
 
 def space_playfields(scenario: Path) -> list:
@@ -1411,13 +1612,22 @@ def space_playfields(scenario: Path) -> list:
 
 
 def _space_roster(name: str) -> tuple:
-    """6 factions par playfield spatial, tirage déterministe (Zirax inclus)."""
+    """6 factions par playfield spatial : Zirax + TOUTES les factions
+    bleues/vertes (Talon, Polaris, UCH, Trader) + 1 tirage. Plus d'allies
+    visibles en orbite (demande Daflo 02/12)."""
     factions = list(_active_factions())
     zirax = next((f for f in factions if f[0] == "Zirax"), None)
     pool = [f for f in factions if f[0] != "Zirax"]
-    pool = sorted(pool, key=lambda f: hashlib.sha256(
-        (name + "|space|" + f[0]).encode("utf-8")).hexdigest())
-    picked = ([zirax] if zirax else []) + pool[:max(_SPACE_ROSTER_SIZE - 1, 0)]
+
+    def _key(entree):
+        return hashlib.sha256(
+            (name + "|space|" + entree[0]).encode("utf-8")).hexdigest()
+
+    hasard = sorted(pool, key=_key)
+    bleus = [f for f in hasard if f[0] in _BLUE_GREEN]
+    autres = [f for f in hasard if f[0] not in _BLUE_GREEN]
+    tete = ([zirax] if zirax else []) + bleus
+    picked = tete + autres[:max(_SPACE_ROSTER_SIZE - len(tete), 0)]
     return tuple(sorted(picked, key=lambda f: f[0]))
 
 
@@ -1428,8 +1638,10 @@ def _space_ship(faction: str) -> str:
     return _SPACE_SHIP_FALLBACK
 
 
-def _space_drone_block(faction: str, patrol: str) -> str:
-    drones = _SPACE_DRONES.get(faction, (_SPACE_DRONE_FALLBACK,))
+def _space_drone_block(faction: str, patrol: str, classes=None):
+    drones = _space_drone_names(faction, classes)
+    if not drones:
+        return None            # aucune classe du scenario : ne rien ecrire
     return (
         "          - Name: [" + ", ".join(drones) + "]\n"
         "            Faction: " + faction + "\n"
@@ -1446,18 +1658,33 @@ def _space_drone_block(faction: str, patrol: str) -> str:
         "            # conflict:auto")
 
 
-def _space_vessel_block(faction: str, patrol: str) -> str:
-    drone = _SPACE_DRONES.get(faction, (_SPACE_DRONE_FALLBACK,))[0]
+def _space_vessel_block(faction: str, patrol: str, classes=None):
+    drones = _space_drone_names(faction, classes)
+    if not drones:
+        return None
+    drone = drones[0]
+    # `Mission` n'accepte QUE SpacePatrol/Freighter/Immobile (ToolboxEventArgs) :
+    # TheLegacy = epave en derive (rare), les autres patrouillent. Les pirates
+    # recoivent `AttackCVCircleAround` (propriete lue par ContextConverter,
+    # defaut 100) pour tourner autour du CV du joueur.
+    immobile = faction == "TheLegacy"
+    entete_mission = ("            Mission: Immobile\n"
+                      "            MissionDescription:\n"
+                      "              Name: Immobile\n"
+                      if immobile else
+                      "            Mission: SpacePatrol\n"
+                      "            MissionDescription:\n")
+    extra = ("              - Key: AttackCVCircleAround\n"
+             "                Value: 200\n" if faction == "Pirates" else "")
     return (
         "          - Name: [" + _space_ship(faction) + "]\n"
         "            Faction: " + faction + "\n"
         "            CountMinMax: [" + ", ".join(
             str(x) for x in SPACE_VESSEL_COUNT) + "]\n"
-        "            Probability: 1\n"
+        "            Probability: " + ("0.25" if immobile else "1") + "\n"
         "            CanNotBeControlledByMasterAI: False\n"
         "            FixedMaxSpeed: [40, 70]\n"
-        "            Mission: SpacePatrol\n"
-        "            MissionDescription:\n"
+        + entete_mission +
         "              DelayBetweenRespawnMinMax: [3600, 3600]\n"
         "              DelayBeforeSelfDestructionMinMax: [3600, 3600]\n"
         "              IsRespawnAfterDestruction: False\n"
@@ -1480,6 +1707,7 @@ def _space_vessel_block(faction: str, patrol: str) -> str:
         "                Value: 20000\n"
         "              - Key: AIManMaxPursuitRange\n"
         "                Value: " + str(SPACE_VESSEL_PURSUIT) + "\n"
+        + extra +
         "            # conflict:auto")
 
 
@@ -1496,10 +1724,13 @@ def _section_end(text: str, start: int) -> int:
     return min(pos, len(text))
 
 
-def _ensure_space_units(text: str, roster: tuple) -> tuple:
+def _ensure_space_units(text: str, roster: tuple, classes=None) -> tuple:
     """Un bloc FreeDrones et un bloc SpaceVessels par faction du roster.
     Nos blocs portent `# conflict:auto` : eux seuls sont réécrits (mise à
     jour des réglages) ; un bloc natif de la même faction reste intact.
+    `classes` = classes d'entites du scenario : une faction dont aucune
+    classe n'y figure ne recoit pas de bloc (et le sien est retire), sinon
+    le jeu charge des noms qu'il ne peut pas resoudre.
     Analyse LIGNE À LIGNE : les regex à quantificateurs imbriqués sur ces
     sections de plusieurs milliers de lignes explosaient en backtracking."""
     factions = [f[0] for f in roster]
@@ -1542,12 +1773,17 @@ def _ensure_space_units(text: str, roster: tuple) -> tuple:
             presents.add(f)
             if "# conflict:auto" not in corps:
                 continue                       # bloc natif : intact
-            want = maker(f, f)      # patrouille les POI de SA faction (vanille)
-            if corps.rstrip("\n") != want.rstrip("\n"):
+            # patrouille les POI de SA faction (vanille)
+            want = maker(f, f, classes)
+            if want is None:
+                drop.append((a, b, None))
+            elif corps.rstrip("\n") != want.rstrip("\n"):
                 repl.append((a, b, want.split("\n")))
         for f in factions:
             if f not in presents:
-                add.append(maker(f, f).split("\n"))
+                want = maker(f, f, classes)
+                if want is not None:
+                    add.append(want.split("\n"))
         if not repl and not add and not drop:
             continue
         for a, b, want in sorted(repl + drop, key=lambda x: x[0], reverse=True):
@@ -1617,6 +1853,7 @@ def pass_space_conflict(scenario: Path, apply: bool = False, store=None,
     """Conflit de factions dans l'ESPACE : patrouilleurs + drones spatiaux
     par faction (rotation de 6 factions par playfield)."""
     rep = {"id": "space_conflict", "edits": 0, "files": 0, "details": []}
+    classes = scenario_entity_classes(scenario)
     for pfname in (playfields if playfields is not None
                    else space_playfields(scenario)):
         path = scenario / "Playfields" / pfname / "space_dynamic.yaml"
@@ -1635,7 +1872,7 @@ def pass_space_conflict(scenario: Path, apply: bool = False, store=None,
         # compte : reduire le roster les retire volontairement (vecu 23/11).
         natifs = (text.count("          - Name: [")
                   - text.count("# conflict:auto"))
-        text, n = _ensure_space_units(text, roster)
+        text, n = _ensure_space_units(text, roster, classes)
         if n and (text.count("          - Name: [")
                   - text.count("# conflict:auto")) < natifs:
             rep["details"].append(f"{pfname} : ABANDON (entrees natives perdues)")
@@ -1743,8 +1980,20 @@ def pass_force_attack(scenario: Path, apply: bool = False, store=None) -> dict:
             cur = [x.strip() for x in corps.split(",") if x.strip()]
             tail = (" " + m.group(3).strip()) if m.group(3).strip() else ""
         if nom in _WAR_EXEMPT:
-            # non-belligerante : ne se bat qu'avec le joueur
-            cible = ["Eden_Defender"]
+            # non-belligerante : ne se bat qu'avec le joueur. `Eden_Defender`
+            # est la faction joueur de RE2 ; un scenario qui ne la declare pas
+            # (Frontier) logue « faction with name 'Eden_Defender' not found »
+            # au demarrage -> dans ce cas on retire la ligne (l'hostilite
+            # joueur passe par `Unfriendly: true`).
+            cible = ["Eden_Defender"] if "Eden_Defender" in presents else []
+            if not cible:
+                if ip is not None:
+                    del lignes[ip]
+                    n += 1
+                    rep["details"].append(
+                        nom + " : ForceAttack retiree (aucune faction joueur "
+                        "declaree)")
+                continue
         else:
             cible = [f for f in cur if f not in _WAR_EXEMPT]
             cible += [f for f in actives
@@ -2116,11 +2365,13 @@ def _start_anchor(text: str) -> str:
     return g if _declares(text, g) and g != _STARTER_MINE[0] else ""
 
 
-def _mine_entries_block(groups: tuple, style: dict, anchor: str = "") -> str:
+def _mine_entries_block(groups: tuple, style: dict, anchor: str = "",
+                        avoid: dict | None = None) -> str:
     """Mine starter garantie + une mine par faction du roster. `IsImportant`
     garantit qu'elles existent : c'est la seule source de minerai depuis le
     retrait des gisements. Les mines hostiles ont plus de drones, un tier de
     minerai en plus et une regeneration plus rapide."""
+    avoid = avoid or _POI_AVOID
     out = []
     if STARTER_MINE:
         gname, _prefab, faction, hostile = _STARTER_MINE
@@ -2132,7 +2383,7 @@ def _mine_entries_block(groups: tuple, style: dict, anchor: str = "") -> str:
         out.append(_mine_entry(
             _mine_pool(faction), faction, hostile,
             _MINE_ORES_HOSTILE if hostile else _MINE_ORES, style,
-            _POI_AVOID["hostile" if hostile else "ally"],
+            avoid["hostile" if hostile else "ally"],
             _MINE_DEFENSE[hostile]))
     return "\n".join(out)
 
@@ -2217,7 +2468,9 @@ def pass_mine_pois(scenario: Path, apply: bool = False, store=None,
         text, eol = read_text_raw(path)
         if not re.search(r"(?m)^POIs:", text):
             continue
-        roster = [(f, h) for _, f, h in _entry_groups(text, pfname)]
+        taille = _playfield_planet_size(scenario, pfname)
+        size = _roster_size_for(taille, _playfield_kind(text))
+        roster = [(f, h) for _, f, h in _entry_groups(text, pfname, size)]
         gardes = {f for f, _ in roster}
         # Les ENTREES sont ecrites par pass_faction_conflict (un seul bloc
         # pour tout le tail « conflit » : deux passes qui inserrent dans la

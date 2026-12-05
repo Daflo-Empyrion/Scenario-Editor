@@ -23,6 +23,7 @@ Pieges moteur geres ici :
 """
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 
@@ -61,6 +62,27 @@ LCD_PAGE_LINES = 12             # lignes par page de scroll
 LCD_SCROLL_S = 5                # secondes entre deux pages (CallLater)
 APPRO_AUTO_S = 300              # periode de l'appro auto (5 min)
 AIDE_FILE = 'Console_Aide.html'  # dans <scenario>/SharedData (%SHARED_DATA%)
+# Demontage des structures (mode blocs / mode ressources) :
+# - conteneurs de sortie : DECON, DECON_1, DECON_A... remplis dans l'ordre
+#   alphabetique (meme convention que TRI) ;
+# - cible : noyau joueur renomme EXACTEMENT DEMANTELER, a moins de 200 m ;
+# - garde-fou : la boite MinPos..MaxPos est scannee case par case, on refuse
+#   au-dela de 2 M de cases (sinon le client fige plusieurs secondes).
+DECON_PREFIX = 'DECON'
+DECON_MARK = 'DEMANTELER'
+DECON_RANGE = 200
+DECON_MAX_CELLS = 2_000_000
+# Ecran DEDIE a la progression du demontage. Ne pas utiliser le prefixe
+# AFFICHAGE : ces ecrans sont ceux du tri (AFFICHAGE_<coffre>) et la console
+# les rafraichit deja ; ECRAN_DECON n'est ecrit QUE par le demontage.
+DECON_LCD = 'ECRAN_DECON'
+# Outils rapides : un ecran par fonction, pour ne jamais ecraser les autres.
+STATS_LCD = 'ECRAN_STATS'
+RADAR_LCD = 'ECRAN_RADAR'
+LOG_LCD = 'ECRAN_LOG'
+TRASH_NAME = 'TRASH'            # conteneur a vider (TRASH ou TRASH_*)
+POWER_PREFIX = 'POWER_'         # devices que les presets activent/desactivent
+RADAR_AUTO_S = 10               # rafraichissement du radar auto (secondes)
 # libelles des blocs (sans ces cles le jeu affiche le nom technique) ;
 # la console commerce purge SES cles a chaque regen, d'ou une purge ici
 # limitee aux notres (sinon l'ordre de regen efface l'un ou l'autre)
@@ -69,10 +91,14 @@ LOCS_ATELIER = (
      "Console d'atelier Frontier"),
     ('bkiFrontier_Console_Atelier',
      'Workshop console: show containers on LCD screens (AFFICHAGE + SONDE), '
-     'sort containers (TRI), feed constructors (APPRO).',
+     'sort containers (TRI), feed constructors (APPRO), dismantle a marked '
+     'structure into DECON containers, quick tools (transfer, stats, radar, '
+     'lights, trash).',
      "Console d'atelier : affichez vos coffres sur des écrans LCD "
      "(AFFICHAGE + SONDE), triez vos coffres (TRI), approvisionnez les "
-     "fabricateurs (APPRO)."),
+     "fabricateurs (APPRO), démontez une structure marquée dans des "
+     "coffres DECON, outils rapides (transfert, stats, radar, lumières, "
+     "vidage)."),
     ('Frontier_Console_Atelier_Petite', 'Compact Workshop Console',
      "Console d'atelier compacte"),
     ('bkiFrontier_Console_Atelier_Petite',
@@ -193,9 +219,11 @@ def _aide_html(idf_par_cat: dict) -> str:
  .ex {{ color:#9fe6a0; }}
 </style></head><body>
 <h1>Console d'atelier Frontier</h1>
-<p>Trois outils en une console, dans <b>la base où elle se trouve</b> :
+<p>Cinq outils en une console, dans <b>la base où elle se trouve</b> :
 <a href="#lcd">affichage sur écrans</a>, <a href="#tri">tri de coffres</a>,
-<a href="#appro">approvisionnement des fabricateurs</a>.
+<a href="#appro">approvisionnement des fabricateurs</a>,
+<a href="#decon">démontage d'une structure</a>,
+<a href="#outils">outils rapides (transfert, stats, radar, ambiance, vidage)</a>.
 Tout se lie par le <b>NOM des blocs</b> (renommez un bloc depuis sa fenêtre
 de contrôle, F).</p>
 
@@ -210,6 +238,56 @@ de contrôle, F).</p>
 <div class="note">Les deux modèles sont <b>strictement équivalents</b> :
 même arbre, mêmes réglages, même apprentissage. Posez-en plusieurs si
 vous voulez trier sans traverser la base — elles partagent tout.</div>
+
+<h2>Noms réservés (à connaître avant de poser)</h2>
+<p>Chaque fonction a ses noms : un bloc mal nommé est ignoré, et un écran
+d'une autre fonction ne doit pas recevoir ses messages.</p>
+<table>
+<tr><th>Fonction</th><th>Bloc / écran</th><th>Nom exact</th><th>Rôle</th></tr>
+<tr><td>Tri / coffres</td><td>écrans LCD</td>
+    <td><code>{LCD_PREFIX}</code>,
+        <code>{LCD_PREFIX}_&lt;Coffre&gt;</code></td>
+    <td>contenu des coffres</td></tr>
+<tr><td>Tri / coffres</td><td>coffre</td><td><code>{SONDE_NAME}</code></td>
+    <td>coffre affiché par défaut</td></tr>
+<tr><td>Tri</td><td>coffre source</td><td><code>{TRI_NAME}</code></td>
+    <td>coffre à trier</td></tr>
+<tr><td>Tri</td><td>coffres cibles</td>
+    <td><code>{TRI_NAME}_&lt;Catégorie&gt;</code>,
+        <code>{TRI_NAME}_&lt;Libre&gt;</code></td>
+    <td>destinations du tri</td></tr>
+<tr><td>Appro</td><td>coffres cibles</td>
+    <td><code>APPRO</code>, <code>APPRO_&lt;Item&gt;[_qty]</code>,
+        <code>APPRO_&lt;Nom&gt;</code></td>
+    <td>maintenus à niveau</td></tr>
+<tr><td>Démontage</td><td>coffres de sortie</td>
+    <td><code>{DECON_PREFIX}</code>,
+        <code>{DECON_PREFIX}_&lt;suffixe&gt;</code></td>
+    <td>butin du démontage</td></tr>
+<tr><td>Démontage</td><td>écrans LCD</td>
+    <td><code>{DECON_LCD}</code>,
+        <code>{DECON_LCD}_&lt;suffixe&gt;</code></td>
+    <td>progression / résultat</td></tr>
+<tr><td>Démontage</td><td>noyau de la cible</td>
+    <td><code>{DECON_MARK}</code></td>
+    <td>marqueur de la cible</td></tr>
+<tr><td>Outils</td><td>écrans LCD</td>
+    <td><code>{STATS_LCD}</code>, <code>{RADAR_LCD}</code>,
+        <code>{LOG_LCD}</code></td>
+    <td>stats / radar / journal des outils</td></tr>
+<tr><td>Outils</td><td>coffres à vider</td>
+    <td><code>{TRASH_NAME}</code>, <code>{TRASH_NAME}_&lt;suffixe&gt;</code></td>
+    <td>vidage (TRASH)</td></tr>
+<tr><td>Outils</td><td>devices</td>
+    <td><code>{POWER_PREFIX}*</code></td>
+    <td>activés/désactivés par les presets</td></tr>
+</table>
+<div class="warn"><b>Ne mélangez pas les préfixes</b> : un écran
+<code>{LCD_PREFIX}…</code> est rafraîchi par le tri ; seul
+<code>{DECON_LCD}…</code> reçoit le démontage. Un coffre
+<code>{DECON_PREFIX}…</code> n'est jamais lu par le tri ou l'appro, et un
+coffre <code>{TRI_NAME}…</code> ou <code>APPRO…</code> n'est jamais touché
+par le démontage.</div>
 
 <h2 id="lcd">1. Afficher le contenu d'un coffre sur un écran</h2>
 <ol>
@@ -232,6 +310,9 @@ vous voulez trier sans traverser la base — elles partagent tout.</div>
 <div class="note">Les noms d'items sont ceux du jeu, dans <b>votre
 langue</b>. Un item sans traduction garde son nom interne ; un item
 totalement inconnu affiche son identifiant.</div>
+<div class="note">Ces écrans <code>{LCD_PREFIX}…</code> sont réservés au tri
+et au contenu des coffres : le démontage n'y écrit pas, il utilise
+<code>{DECON_LCD}</code>.</div>
 
 <h2 id="tri">2. Trier un coffre</h2>
 <ol>
@@ -268,6 +349,9 @@ toutes les consoles d'atelier.</div>
 <code>{TRI_NAME}_Lingots_2</code>… peuvent coexister : ils sont remplis
 <b>dans l'ordre alphabétique</b>, le contenu déborde sur le suivant quand
 un coffre est plein.</p>
+<div class="note">Les coffres <code>{TRI_NAME}…</code> sont lus par le tri
+et l'appro ; ne les nommez jamais <code>{DECON_PREFIX}…</code> et ne les
+utilisez pas comme coffres de démontage.</div>
 
 <h3>Changer de préfixe</h3>
 <p>Option <b>CHANGER le préfixe de tri</b> : tout le système bascule
@@ -328,6 +412,112 @@ déplacés.</div>
 utilise (panneau de contrôle) : posez le coffre <code>APPRO…</code> contre
 lui et déclarez-le. La console ne se mêle pas de ce câblage, elle maintient
 le contenu.</div>
+<div class="note">Les coffres <code>APPRO…</code> sont maintenus par l'appro ;
+ils ne sont jamais lus par le tri ni touchés par le démontage. Les sources
+restent les <code>{TRI_NAME}_&lt;Catégorie&gt;</code>.</div>
+
+<h2 id="decon">4. Démonter une structure</h2>
+<p>La console démonte une structure <b>entière</b> — POI capturé, base,
+épave — et verse le butin dans vos coffres <code>{DECON_PREFIX}</code>.
+Deux modes, tous deux à <b>100 %</b> :</p>
+<ul>
+ <li><b>BLOCS</b> : chaque bloc est rendu tel quel (1 bloc = 1 item) ;</li>
+ <li><b>RESSOURCES</b> : chaque bloc est converti en sa recette de
+  fabrication complète (100 %) ; un bloc sans recette est rendu en bloc.</li>
+</ul>
+<ol>
+ <li><b>Détruire le noyau NPC</b> de la structure : tant qu'un noyau NPC est
+  présent, le multi-outil ne récupère rien. Posez ensuite un <b>noyau
+  joueur</b> et renommez-le <b>exactement</b>
+  <code>{DECON_MARK}</code> (fenêtre de contrôle du noyau, F).</li>
+ <li>Sur la <b>même structure que la console</b> (CV/base), posez les coffres
+  de sortie : <code>{DECON_PREFIX}</code>, puis
+  <code>{DECON_PREFIX}_1</code>, <code>{DECON_PREFIX}_A</code>… autant que
+  voulu. Ils sont remplis <b>dans l'ordre alphabétique</b>, le contenu
+  déborde sur le suivant quand un coffre est plein.</li>
+ <li>Approchez la structure à <b>moins de {DECON_RANGE} m</b>, ouvrez la
+  console → <b>DÉMONTER une structure</b> → choisissez le mode.</li>
+</ol>
+<div class="note">Le démontage s'étale sur <b>~10 secondes</b> : les blocs
+disparaissent progressivement, et la progression s'affiche sur les écrans
+<code>{DECON_LCD}</code>. Le résultat final s'écrit à la fin.</div>
+<div class="note"><b>Écran dédié</b> : nommez un LCD <code>{DECON_LCD}</code>
+(ou <code>{DECON_LCD}_1</code>, <code>{DECON_LCD}_2</code>… pour en avoir
+plusieurs). Seuls ces écrans reçoivent la progression et le résultat du
+démontage ; les écrans <code>{LCD_PREFIX}*</code> restent ceux du tri et ne
+sont <b>jamais</b> touchés par le démontage. De même, les coffres
+<code>{DECON_PREFIX}*</code> ne sont jamais lus par le tri ou l'appro.</div>
+<div class="note">Le <b>noyau de la cible est laissé en place</b> (le retirer
+fait s'effondrer la structure) : retirez-le à la main quand tout le reste est
+démonté. Le résultat s'affiche sur les écrans <code>{DECON_LCD}</code> et
+dans le journal (<code>APP-DECON</code>).</div>
+<div class="warn"><b>Coffres pleins</b> : le démontage s'arrête, les blocs
+restants sont intacts. Ajoutez un <code>{DECON_PREFIX}_…</code> et relancez.
+Un noyau <b>admin/PNJ</b> est refusé (il faut un noyau joueur) ; les
+structures dont la boîte dépasse <b>2 000 000 de cases</b> sont refusées
+(scan trop long) ; les blocs de terrain (id ≤ 255) ne sont jamais touchés.
+Le démontage est prévu pour le <b>solo/hôte</b> : en client multi, les
+écritures de blocs ne sont pas garanties.</div>
+<div class="note">Noms <b>uniques</b> : deux coffres du même nom, la console
+n'en voit qu'un (même règle que le tri).</div>
+
+<h2 id="outils">5. Outils rapides</h2>
+<p>Menu <b>OUTILS RAPIDES</b> : transfert, stats, radar, ambiance et vidage.
+Chaque outil écrit sur <b>son</b> écran ; les <code>{LCD_PREFIX}*</code> du
+tri ne sont jamais touchés.</p>
+
+<h3>Transfert de container</h3>
+<ol>
+ <li>Console → <b>OUTILS RAPIDES</b> → <b>TRANSFÉRER un container</b>.</li>
+ <li>Tapez <code>SOURCE&gt;DEST</code> sur la structure de la console, ou
+  <code>SOURCE&gt;#ID:DEST</code> pour une autre structure <b>chargée</b>
+  (ID visible dans le menu P).</li>
+ <li>La source est sur la structure de la console ; la destination peut
+  être sur une autre structure de la même faction, à condition qu'elle soit
+  chargée.</li>
+ <li>Le résultat s'écrit sur <code>{LOG_LCD}</code> et dans le journal
+  (<code>APP-TOOLS</code>).</li>
+</ol>
+<div class="note">Le transfert mesure le stock avant/après : un coffre plein
+ne perd rien, et aucun item n'est dupliqué. Il déplace les piles telles
+quelles, sans tri par catégorie (pour cela, utilisez TRI).</div>
+
+<h3>Stats du vaisseau</h3>
+<p>Console → <b>OUTILS RAPIDES</b> → <b>STATS du vaisseau</b> : nom, type,
+blocs, devices, masse, carburant, O₂, pentaxid, bouclier, dégâts, puissance,
+pilote, passagers et vaisseaux amarrés. Le rapport s'affiche sur
+<code>{STATS_LCD}</code>. Relancez l'option pour rafraîchir.</p>
+
+<h3>Radar</h3>
+<ol>
+ <li>Posez un LCD <code>{RADAR_LCD}</code>.</li>
+ <li>Console → <b>OUTILS RAPIDES</b> → <b>RADAR</b> ; tapez le rayon
+  (100 à 50 000 m, défaut 5000).</li>
+ <li><b>SCANNER</b> : une passe. <b>AUTO (10 s)</b> : rafraîchit tout seul ;
+  <b>STOP AUTO</b> arrête.</li>
+</ol>
+<div class="note">Le radar ne voit que les entités <b>chargées</b> autour de
+la structure, affiche 30 lignes max et ignore astéroïdes, joueurs, animaux,
+items et conteneurs au sol. L'auto s'arrête au rechargement de la partie ou
+à la fermeture du jeu.</div>
+
+<h3>Ambiance : lumières et devices</h3>
+<ul>
+ <li><b>Lumières</b> : toutes les lampes de la structure — blanches, rouges,
+  vertes, clignotant rouge, stop clignotement, tout éteindre, tout allumer.</li>
+ <li><b>Devices</b> : seuls ceux dont le nom commence par
+  <code>{POWER_PREFIX}</code> sont activés/désactivés. Nommez explicitement
+  <code>{POWER_PREFIX}Porte</code>, <code>{POWER_PREFIX}Lampe</code>… ;
+  aucun autre device n'est touché.</li>
+</ul>
+<div class="warn">Ne nommez pas le noyau, un générateur ou un device
+critique <code>{POWER_PREFIX}…</code> : le preset les éteindrait.</div>
+
+<h3>Vidage TRASH</h3>
+<p>Console → <b>OUTILS RAPIDES</b> → <b>VIDER les containers TRASH</b> :
+vide <code>{TRASH_NAME}</code> et <code>{TRASH_NAME}_…</code>. L'opération
+est <b>irréversible</b> ; le nombre de piles et d'items supprimés s'écrit
+sur <code>{LOG_LCD}</code>.</p>
 
 <h2>Règles d'or (à lire une fois)</h2>
 <div class="warn">
@@ -337,6 +527,15 @@ l'appro tomberont toujours sur le même, l'autre sera ignoré sans message.
 C'est la première cause de « ça ne marche pas ». Vérifiez aussi qu'un nom
 n'existe pas déjà dans un autre groupe de blocs de la base.
 </div>
+<ul>
+ <li><b>Un préfixe = une fonction</b> : <code>{LCD_PREFIX}</code>,
+  <code>{SONDE_NAME}</code>, <code>{TRI_NAME}</code>, <code>APPRO</code>,
+  <code>{DECON_PREFIX}</code>, <code>{DECON_LCD}</code>,
+  <code>{STATS_LCD}</code>, <code>{RADAR_LCD}</code>,
+  <code>{LOG_LCD}</code>, <code>{TRASH_NAME}</code>,
+  <code>{POWER_PREFIX}*</code>. Ne réutilisez jamais le nom d'une autre
+  fonction.</li>
+</ul>
 <ul>
  <li><b>Casse et orthographe exactes</b> : <code>{TRI_NAME}_Lingots</code>
   fonctionne, <code>{TRI_NAME}_lingots</code> non.</li>
@@ -390,6 +589,212 @@ def _merge_templates(templates_text: str) -> tuple:
             TEMPLATE.format(name=nom, inputs=recette) + '\n'
         added += 1
     return out, added
+
+
+# ---------------------------------------------------------------------------
+# Tables du demontage de structure (console Atelier, modes blocs/ressources)
+# ---------------------------------------------------------------------------
+_BLOCK_HEAD = re.compile(
+    r'\{\s*\+?Block Id:\s*(\d+),\s*Name:\s*([^,\s#]+)'
+    r'(?:,\s*Ref:\s*([^,\s#]+))?')
+_ITEM_HEAD = re.compile(r'\{\s*\+?Item Id:\s*(\d+),\s*Name:\s*([^,\s#]+)')
+_TPL_HEAD = re.compile(r'\{\s*\+?Template Name:\s*([^,\s#]+)')
+
+
+def _ecf_spans(text: str):
+    """Corps des blocs de PREMIER niveau, commentaires et chaines neutralises
+    pour le comptage des accolades (un # ou un { dans un texte libre ne doit
+    pas decaler la profondeur). Rend le texte ORIGINAL du bloc, commentaires
+    compris : les regex de proprietes les ignorent ligne par ligne."""
+    texte = text.replace('\r\n', '\n')
+    masque = list(texte)
+    i, n, inq = 0, len(texte), False
+    while i < n:
+        c = texte[i]
+        if inq:
+            if c == '"':
+                inq = False
+            elif c != '\n':
+                masque[i] = ' '
+        elif c == '#':
+            while i < n and texte[i] != '\n':
+                masque[i] = ' '
+                i += 1
+            continue
+        elif c == '"':
+            inq = True
+            masque[i] = ' '
+        i += 1
+    prof, debut = 0, None
+    for i, c in enumerate(masque):
+        if c == '{':
+            if prof == 0:
+                debut = i
+            prof += 1
+        elif c == '}':
+            prof -= 1
+            if prof == 0 and debut is not None:
+                yield texte[debut:i + 1]
+                debut = None
+
+
+def _prop(body: str, key: str):
+    m = re.search(r'^\s*' + re.escape(key) + r':\s*([^,\s#]+)', body, re.M)
+    return m.group(1) if m else None
+
+
+def _inputs(body: str) -> list:
+    """[(nom, quantite)] du bloc `{ Child Inputs ... }` d'un template."""
+    m = re.search(r'\{\s*Child\s+Inputs(.*?)\}', body, re.S)
+    if not m:
+        return []
+    out = []
+    for line in m.group(1).splitlines():
+        mm = re.match(r'\s*([A-Za-z_]\w*)\s*:\s*([0-9.]+)', line)
+        if mm:
+            out.append((mm.group(1), float(mm.group(2))))
+    return out
+
+
+def _chaine(nom: str, blocks: dict):
+    """Nom, puis ses Ref successifs (garde anti-boucle)."""
+    vus = set()
+    while nom and nom not in vus:
+        vus.add(nom)
+        yield nom
+        b = blocks.get(nom)
+        nom = b['ref'] if b else None
+
+
+def _flag_chaine(nom: str, blocks: dict, cle: str):
+    """Premiere valeur de `cle` sur le bloc ou ses Ref (heritage BlocksConfig)."""
+    for n in _chaine(nom, blocks):
+        b = blocks.get(n)
+        if b:
+            v = _prop(b['body'], cle)
+            if v is not None:
+                return v
+    return None
+
+
+def _template_pour(nom: str, blocks: dict, templates: dict):
+    """Template du bloc : son nom exact, sinon TemplateRoot, sinon un Ref.
+    Les variantes (Ref: Hull, TemplateRoot: X) n'ont pas de template a leur
+    propre nom : sans cette resolution elles rendraient le bloc au lieu de la
+    recette."""
+    for n in _chaine(nom, blocks):
+        if n in templates:
+            return n, templates[n]
+        b = blocks.get(n)
+        if b:
+            tr = _prop(b['body'], 'TemplateRoot')
+            if tr in templates:
+                return tr, templates[tr]
+    return None, None
+
+
+def _id_runtime(nom: str, items: dict, blocks: dict):
+    """Id a passer a AddItems : un ITEM est +8192 (remap runtime du scenario,
+    fiche cerveau items-scenario-ids-runtime-plus-8192), un BLOC garde son id.
+    None = nom inconnu (input non resolu : on le laisse hors table)."""
+    if nom in items:
+        return items[nom] + 8192
+    if nom in blocks:
+        return blocks[nom]['id']
+    return None
+
+
+def _ids_cs(ids) -> str:
+    """',558,560,' : IndexOf(',id,') sans faux positif sur les prefixes."""
+    return ',' + ','.join(str(i) for i in sorted(ids)) + ',' if ids else ','
+
+
+def _decon_tables(items_text: str, blocks_text: str,
+                  templates_text: str) -> dict:
+    """Tables compactes du demontage, calculees a la generation.
+
+    - mode BLOCS : par bloc, l'item rendu = `PickupTarget` s'il existe (le
+      multi-outil du jeu rend cet item), sinon le bloc lui-meme ;
+    - mode RESSOURCES : recette COMPLETE du template (100 %), quantite par
+      bloc = input / OutputCount ; un bloc sans template rend le bloc ;
+    - noyaux (`Class: Core`, herite par Ref) et blocs indestructibles
+      exclus : les retirer ferait s'effondrer la structure ou rendrait des
+      objets sans rien enlever ;
+    - terrain (id <= 255) exclu cote C#, pas dans les tables.
+
+    Compression : recettes uniques indexees (R), bloc -> index de recette
+    (B), cible PickupTarget (P). ~19 Ko pour Frontier-FR, largement sous la
+    limite de ligne ECF constatee (~49 Ko)."""
+    items = {}
+    for body in _ecf_spans(items_text):
+        m = _ITEM_HEAD.match(body)
+        if m:
+            items[m.group(2)] = int(m.group(1))
+    blocks = {}
+    for body in _ecf_spans(blocks_text):
+        m = _BLOCK_HEAD.match(body)
+        if m:
+            blocks[m.group(2)] = {'id': int(m.group(1)), 'ref': m.group(3),
+                                  'body': body}
+    templates = {}
+    for body in _ecf_spans(templates_text):
+        m = _TPL_HEAD.match(body)
+        if m:
+            templates[m.group(1)] = body
+
+    cores, inertes = set(), set()
+    recipes, pickups = {}, {}
+    for nom, b in blocks.items():
+        bid = b['id']
+        if (_flag_chaine(nom, blocks, 'Class') or '') == 'Core':
+            cores.add(bid)
+            continue
+        if (_flag_chaine(nom, blocks, 'IsDestructible') or '').lower() == \
+                'false':
+            inertes.add(bid)
+            continue
+        if bid <= 255:
+            continue                    # terrain : jamais dans une structure
+        _tnom, tpl = _template_pour(nom, blocks, templates)
+        if tpl:
+            try:
+                oc = max(1, int(float(_prop(tpl, 'OutputCount') or 1)))
+            except ValueError:
+                oc = 1
+            tot = {}
+            for iname, q in _inputs(tpl):
+                rid = _id_runtime(iname, items, blocks)
+                if rid is None:
+                    continue
+                tot[rid] = tot.get(rid, 0) + max(1, math.ceil(q / oc))
+            if tot:
+                recipes[bid] = tuple(sorted(tot.items()))
+        cible = _flag_chaine(nom, blocks, 'PickupTarget')
+        if cible:
+            rid = _id_runtime(cible, items, blocks)
+            if rid is not None:
+                pickups[bid] = rid
+
+    uniq, rmap = {}, {}
+    for bid in sorted(recipes):
+        pairs = recipes[bid]
+        if pairs not in uniq:
+            uniq[pairs] = len(uniq)
+        rmap[bid] = uniq[pairs]
+    table_r = ';'.join(
+        f"{idx}=" + ','.join(f"{i}:{q}" for i, q in pairs)
+        for pairs, idx in sorted(uniq.items(), key=lambda kv: kv[1]))
+    table_b = ','.join(f"{bid}={ri}" for bid, ri in sorted(rmap.items()))
+    table_p = ','.join(f"{bid}={ri}" for bid, ri in sorted(pickups.items()))
+    skip = set(cores) | inertes
+    return {
+        'recipes': recipes, 'pickups': pickups,
+        'cores': sorted(cores), 'skip': sorted(skip),
+        'table_b': table_b, 'table_r': table_r, 'table_p': table_p,
+        'cores_cs': _ids_cs(cores), 'skip_cs': _ids_cs(skip),
+        'n_blocks': len(blocks), 'n_recettes': len(recipes),
+        'n_pickups': len(pickups), 'n_recettes_uniques': len(uniq),
+    }
 
 
 def _sous_cat_item(nom: str, ref: str, cat: str, body: str = ''):
@@ -657,6 +1062,21 @@ def _fonc_memoire() -> str:
         "void Frontier_Trace(string q) {<nl>"
         "  UnityEngine.Debug.Log('APP-TRACE: ' + q);<nl>"
         "}<nl>"
+        # ecriture LCD ISOLEE par prefixe : chaque outil a son ecran dedie
+        # (ECRAN_DECON, ECRAN_STATS, ECRAN_RADAR, ECRAN_LOG) ; un ecran
+        # AFFICHAGE* n'est jamais touche.
+        "void Frontier_EcrireEcran(IStructure st, string prefix, string s) {<nl>"
+        "  if (st == null) { return; }<nl>"
+        "  string[] noms = st.GetAllCustomDeviceNames();<nl>"
+        "  if (noms == null) { return; }<nl>"
+        "  Array.Sort(noms);<nl>"
+        "  foreach (string n in noms) {<nl>"
+        "    if (n == null) { continue; }<nl>"
+        "    if (n != prefix && !n.StartsWith(prefix + '_')) { continue; }<nl>"
+        "    ILcd l = st.GetDevice<ILcd>(n);<nl>"
+        "    if (l != null) { l.SetText(s); }<nl>"
+        "  }<nl>"
+        "}<nl>"
         "string Frontier_Destin(int id) {<nl>"
         "  if (Frontier_Dest == null) { return null; }<nl>"
         "  string cle = ',' + id.ToString() + '=';<nl>"
@@ -748,7 +1168,623 @@ def _fonc_apprendre() -> str:
     )
 
 
-def _arbre(info: dict) -> str:
+def _fonc_decon(t: dict) -> str:
+    """C# du noeud de demontage. Mecanique reprise d'EmpyrionScripting
+    (ASTIC) mais SANS mod : les Functions de dialogue ont acces a
+    ModManager.ModApi.ClientPlayfield (prouve par les dialogues RE2-FR).
+    - cible : noyau renomme DEMANTELER, CoreType.Player, < 200 m, la plus
+      proche ; le noyau est EXCLU du scan (le retirer effondre la structure) ;
+    - scan : boite MinPos..MaxPos, Y + 128 (offset moteur constate), terrain
+      (id <= 255) et noyaux sautes, positions stockees par type ;
+    - depot : Frontier_Deposer mesure le stock (AddItems renvoie 0) ; les
+      conteneurs DECON* sont remplis dans l'ordre alphabetique ;
+    - ressources : recette complete 100 %, quantite * nombre de blocs ; si le
+      dernier lot ne rentre pas, on remet (Frontier_Retirer) l'excedent et on
+      retire seulement les blocs couverts -> pas de duplication.
+    Tout est C# 5 (le test compile avec csc) : pas de `out var`, ni `?.`."""
+    dk = DECON_MARK
+    L = [
+        "static string Frontier_DeconB = '" + t['table_b'] + "';",
+        "static string Frontier_DeconR = '" + t['table_r'] + "';",
+        "static string Frontier_DeconP = '" + t['table_p'] + "';",
+        "static string Frontier_DeconCores = '" + t['cores_cs'] + "';",
+        "static string Frontier_DeconSkipS = '" + t['skip_cs'] + "';",
+        "static Dictionary<int, int> Frontier_DeconBI = null;",
+        "static Dictionary<int, string> Frontier_DeconRI = null;",
+        "static Dictionary<int, int> Frontier_DeconPI = null;",
+        # etat de l'animation : le demontage s'etalait sur ~10 s via CallLater
+        # (le dialogue se ferme, la coroutine continue ; Frontier_DeconMaison
+        # garde la structure qui porte la console et les coffres).
+        "static IStructure Frontier_DeconSt = null;",
+        "static IStructure Frontier_DeconMaison = null;",
+        "static List<IContainer> Frontier_DeconCS = null;",
+        "static List<VectorInt3> Frontier_DeconPos = null;",
+        "static List<int> Frontier_DeconTypes = null;",
+        "static int Frontier_DeconCur = 0;",
+        "static int Frontier_DeconStep = 1;",
+        "static int Frontier_DeconTotal = 0;",
+        "static int Frontier_DeconRetires = 0;",
+        "static int Frontier_DeconLaisses = 0;",
+        "static int Frontier_DeconMode = 0;",
+        "static float Frontier_DeconDelay = 0.2f;",
+        "static bool Frontier_DeconPlein = false;",
+        "static bool Frontier_DeconEnCours = false;",
+        "bool Frontier_DeconEstCore(int t) {",
+        "  if (Frontier_DeconCores.Length <= 1) { return false; }",
+        "  return Frontier_DeconCores.IndexOf(',' + t.ToString() + ',') >= 0;",
+        "}",
+        "bool Frontier_DeconEstSkip(int t) {",
+        "  if (t <= 255) { return true; }",
+        "  if (Frontier_DeconSkipS.Length <= 1) { return false; }",
+        "  return Frontier_DeconSkipS.IndexOf(',' + t.ToString() + ',') >= 0;",
+        "}",
+        "void Frontier_DeconInit() {",
+        "  if (Frontier_DeconBI != null) { return; }",
+        "  Frontier_DeconBI = new Dictionary<int, int>();",
+        "  Frontier_DeconRI = new Dictionary<int, string>();",
+        "  Frontier_DeconPI = new Dictionary<int, int>();",
+        # pas de Split(char) : le preprocesseur transforme TOUTE apostrophe
+        # en guillemet, donc les litteraux char n'existent pas en dialogue
+        # (fiche functions-dialogue-regles-compiler).
+        "  int p = 0;",
+        "  while (p < Frontier_DeconB.Length) {",
+        "    int f = Frontier_DeconB.IndexOf(',', p);",
+        "    if (f < 0) { f = Frontier_DeconB.Length; }",
+        "    string e = Frontier_DeconB.Substring(p, f - p);",
+        "    p = f + 1;",
+        "    if (e == '') { continue; }",
+        "    int q = e.IndexOf('=');",
+        "    if (q <= 0) { continue; }",
+        "    Frontier_DeconBI[int.Parse(e.Substring(0, q))] = int.Parse(e.Substring(q + 1));",
+        "  }",
+        "  p = 0;",
+        "  while (p < Frontier_DeconR.Length) {",
+        "    int f2 = Frontier_DeconR.IndexOf(';', p);",
+        "    if (f2 < 0) { f2 = Frontier_DeconR.Length; }",
+        "    string e2 = Frontier_DeconR.Substring(p, f2 - p);",
+        "    p = f2 + 1;",
+        "    if (e2 == '') { continue; }",
+        "    int q2 = e2.IndexOf('=');",
+        "    if (q2 <= 0) { continue; }",
+        "    Frontier_DeconRI[int.Parse(e2.Substring(0, q2))] = e2.Substring(q2 + 1);",
+        "  }",
+        "  p = 0;",
+        "  while (p < Frontier_DeconP.Length) {",
+        "    int f3 = Frontier_DeconP.IndexOf(',', p);",
+        "    if (f3 < 0) { f3 = Frontier_DeconP.Length; }",
+        "    string e3 = Frontier_DeconP.Substring(p, f3 - p);",
+        "    p = f3 + 1;",
+        "    if (e3 == '') { continue; }",
+        "    int q3 = e3.IndexOf('=');",
+        "    if (q3 <= 0) { continue; }",
+        "    Frontier_DeconPI[int.Parse(e3.Substring(0, q3))] = int.Parse(e3.Substring(q3 + 1));",
+        "  }",
+        "}",
+        "string Frontier_DeconRecette(int t) {",
+        "  int ri;",
+        "  if (!Frontier_DeconBI.TryGetValue(t, out ri)) { return null; }",
+        "  string s;",
+        "  if (!Frontier_DeconRI.TryGetValue(ri, out s)) { return null; }",
+        "  return s;",
+        "}",
+        "int Frontier_DeconPickup(int t) {",
+        "  int p;",
+        "  if (Frontier_DeconPI.TryGetValue(t, out p)) { return p; }",
+        "  return t;",
+        "}",
+        "IStructure Frontier_DeconCible(out string msg) {",
+        "  msg = '';",
+        "  if (Application.LocalPlayer == null) { msg = 'Joueur local introuvable'; return null; }",
+        "  Vector3 moi = Application.LocalPlayer.Position;",
+        "  IStructure best = null;",
+        "  float bestD = 999999f;",
+        "  int n = 0;",
+        "  foreach (var kv in ModManager.ModApi.ClientPlayfield.Entities) {",
+        "    IEntity e = kv.Value;",
+        "    if (e == null) { continue; }",
+        "    IStructure st = e.Structure;",
+        "    if (st == null) { continue; }",
+        "    if (LocalStructure != null && st.Id == LocalStructure.Id) { continue; }",
+        "    List<VectorInt3> cps = st.GetDevicePositions('" + dk + "');",
+        "    if (cps == null || cps.Count == 0) { continue; }",
+        "    IBlock cb = st.GetBlock(cps[0]);",
+        "    if (cb == null) { continue; }",
+        "    int ct; int csh; int cro; bool cac;",
+        "    cb.Get(out ct, out csh, out cro, out cac);",
+        "    if (!Frontier_DeconEstCore(ct)) { continue; }",
+        "    if (st.CoreType != CoreType.Player) { continue; }",
+        # distance au NOYAU, pas a l'origine de l'entite : un gros POI a une
+        # origine loin du joueur alors que le noyau est devant lui. Distance
+        # HORIZONTALE : le repere de structure a un offset Y moteur (+128)
+        # qui gonflerait la distance verticale.
+        "    Vector3 pmonde = st.StructToGlobalPos(cps[0]);",
+        "    double dx = pmonde.x - moi.x;",
+        "    double dz = pmonde.z - moi.z;",
+        "    float d = (float)Math.Sqrt(dx * dx + dz * dz);",
+        "    if (d > " + str(DECON_RANGE) + "f) { continue; }",
+        "    n = n + 1;",
+        "    if (d < bestD) { bestD = d; best = st; }",
+        "  }",
+        "  if (best == null) { msg = 'Aucune structure " + dk + " a moins de "
+        + str(DECON_RANGE) + " m avec noyau joueur'; return null; }",
+        "  if (n > 1) { UnityEngine.Debug.Log('APP-DECON: ' + n + ' structures marquees, la plus proche choisie'); }",
+        "  return best;",
+        "}",
+        "List<IContainer> Frontier_DeconCoffres() {",
+        "  List<IContainer> l = new List<IContainer>();",
+        "  if (LocalStructure == null) { return l; }",
+        "  string[] noms = LocalStructure.GetAllCustomDeviceNames();",
+        "  if (noms == null) { return l; }",
+        "  Array.Sort(noms);",
+        "  foreach (string n in noms) {",
+        "    if (n == null) { continue; }",
+        "    if (n != '" + DECON_PREFIX + "' && !n.StartsWith('"
+        + DECON_PREFIX + "_')) { continue; }",
+        "    IContainer c = LocalStructure.GetDevice<IContainer>(n);",
+        "    if (c != null) { l.Add(c); }",
+        "  }",
+        "  return l;",
+        "}",
+        "int Frontier_DeconVerser(List<IContainer> cs, int id, int qty) {",
+        "  int total = 0;",
+        "  foreach (IContainer c in cs) {",
+        "    if (qty <= 0) { break; }",
+        "    int mv = Frontier_Deposer(c, id, qty);",
+        "    if (mv > 0) { total = total + mv; qty = qty - mv; }",
+        "  }",
+        "  return total;",
+        "}",
+        "int Frontier_DeconReprendre(List<IContainer> cs, int id, int qty) {",
+        "  int total = 0;",
+        "  foreach (IContainer c in cs) {",
+        "    if (qty <= 0) { break; }",
+        "    int mv = Frontier_Retirer(c, id, qty);",
+        "    if (mv > 0) { total = total + mv; qty = qty - mv; }",
+        "  }",
+        "  return total;",
+        "}",
+        "bool Frontier_DeconScanner(IStructure st, out Dictionary<int, List<VectorInt3>> map, out int total, out string msg) {",
+        "  map = new Dictionary<int, List<VectorInt3>>();",
+        "  total = 0;",
+        "  msg = '';",
+        "  if (st == null) { msg = 'structure introuvable'; return false; }",
+        "  VectorInt3 mn = st.MinPos;",
+        "  VectorInt3 mx = st.MaxPos;",
+        "  int y0 = mn.y + 128;",
+        "  int y1 = mx.y + 128;",
+        "  long vol = ((long)(mx.x - mn.x + 1)) * ((long)(y1 - y0 + 1)) * ((long)(mx.z - mn.z + 1));",
+        "  if (vol <= 0) { msg = 'boite invalide'; return false; }",
+        "  if (vol > " + str(DECON_MAX_CELLS) + "L) { msg = 'structure trop grande (' + vol + ' cases)'; return false; }",
+        "  for (int y = y1; y >= y0; y--) {",
+        "    for (int x = mn.x; x <= mx.x; x++) {",
+        "      for (int z = mn.z; z <= mx.z; z++) {",
+        "        IBlock b = st.GetBlock(x, y, z);",
+        "        if (b == null) { continue; }",
+        "        int t; int sh; int ro; bool ac;",
+        "        b.Get(out t, out sh, out ro, out ac);",
+        "        if (Frontier_DeconEstSkip(t)) { continue; }",
+        "        List<VectorInt3> l;",
+        "        if (!map.TryGetValue(t, out l)) { l = new List<VectorInt3>(); map[t] = l; }",
+        "        l.Add(new VectorInt3(x, y, z));",
+        "        total = total + 1;",
+        "      }",
+        "    }",
+        "  }",
+        "  msg = total + ' blocs a traiter';",
+        "  return true;",
+        "}",
+        "int Frontier_DeconRetirer(IStructure st, List<VectorInt3> l, int deb, int fin) {",
+        "  int done = 0;",
+        "  if (l == null) { return 0; }",
+        "  if (fin > l.Count) { fin = l.Count; }",
+        "  for (int i = deb; i < fin; i++) {",
+        "    IBlock b = st.GetBlock(l[i]);",
+        "    if (b == null) { continue; }",
+        "    if (b.ParentBlock != null) { b.ParentBlock.Set(0); } else { b.Set(0); }",
+        "    done = done + 1;",
+        "  }",
+        "  return done;",
+        "}",
+        "void Frontier_DeconAfficherEcran(string s) {",
+        "  Frontier_EcrireEcran(Frontier_DeconMaison, '" + DECON_LCD + "', s);",
+        "}",
+        "void Frontier_DeconAfficher(string s) {",
+        "  UnityEngine.Debug.Log('APP-DECON: ' + s);",
+        "  Frontier_DeconAfficherEcran(s);",
+        "}",
+        "void Frontier_DeconLancer(int mode) {",
+        "  if (Frontier_DeconEnCours) { Frontier_DeconAfficher('Demontage deja en cours'); return; }",
+        "  Frontier_Trace(mode == 0 ? 'decon blocs' : 'decon ressources');",
+        "  string msg;",
+        "  IStructure st = Frontier_DeconCible(out msg);",
+        "  if (st == null) { Frontier_DeconAfficher(msg); return; }",
+        "  List<IContainer> cs = Frontier_DeconCoffres();",
+        "  if (cs.Count == 0) { Frontier_DeconAfficher('Aucun coffre "
+        + DECON_PREFIX + " sur cette structure'); return; }",
+        "  Dictionary<int, List<VectorInt3>> map;",
+        "  int total;",
+        "  bool ok = Frontier_DeconScanner(st, out map, out total, out msg);",
+        "  if (!ok) { Frontier_DeconAfficher('Scan: ' + msg); return; }",
+        "  Frontier_DeconInit();",
+        "  Frontier_DeconSt = st;",
+        "  Frontier_DeconMaison = LocalStructure;",
+        "  Frontier_DeconCS = cs;",
+        "  Frontier_DeconPos = new List<VectorInt3>();",
+        "  Frontier_DeconTypes = new List<int>();",
+        "  foreach (KeyValuePair<int, List<VectorInt3>> kv in map) {",
+        "    int t = kv.Key;",
+        "    foreach (VectorInt3 p in kv.Value) {",
+        "      Frontier_DeconPos.Add(p);",
+        "      Frontier_DeconTypes.Add(t);",
+        "    }",
+        "  }",
+        "  Frontier_DeconCur = 0;",
+        "  Frontier_DeconTotal = Frontier_DeconPos.Count;",
+        "  Frontier_DeconRetires = 0;",
+        "  Frontier_DeconLaisses = Frontier_DeconTotal;",
+        "  Frontier_DeconMode = mode;",
+        "  Frontier_DeconPlein = false;",
+        "  Frontier_DeconEnCours = true;",
+        # 100 tranches ~ 10 s : le pas est calcule pour que la structure se
+        # vide progressivement, meme sur un petit chantier. CallLater est
+        # deja utilise hors etat par l'auto-appro et le scroll LCD.
+        "  Frontier_DeconStep = (Frontier_DeconTotal + 99) / 100;",
+        "  if (Frontier_DeconStep < 1) { Frontier_DeconStep = 1; }",
+        "  int tranches = (Frontier_DeconTotal + Frontier_DeconStep - 1) / Frontier_DeconStep;",
+        "  if (tranches < 1) { tranches = 1; }",
+        "  Frontier_DeconDelay = 10.0f / tranches;",
+        "  if (Frontier_DeconDelay < 0.05f) { Frontier_DeconDelay = 0.05f; }",
+        "  Frontier_DeconTick();",
+        "}",
+        "void Frontier_DeconTick() {",
+        "  if (!Frontier_DeconEnCours) { return; }",
+        "  if (Frontier_DeconSt == null) { Frontier_DeconEnCours = false; return; }",
+        "  int fin = Frontier_DeconCur + Frontier_DeconStep;",
+        "  if (fin > Frontier_DeconTotal) { fin = Frontier_DeconTotal; }",
+        "  int i = Frontier_DeconCur;",
+        "  while (i < fin) {",
+        "    int t = Frontier_DeconTypes[i];",
+        "    int j = i + 1;",
+        "    while (j < fin && Frontier_DeconTypes[j] == t) { j = j + 1; }",
+        "    int n = j - i;",
+        "    if (Frontier_DeconMode == 0) {",
+        "      int pid = Frontier_DeconPickup(t);",
+        "      int got = Frontier_DeconVerser(Frontier_DeconCS, pid, n);",
+        "      int rm = Frontier_DeconRetirer(Frontier_DeconSt, Frontier_DeconPos, i, i + got);",
+        "      Frontier_DeconRetires = Frontier_DeconRetires + rm;",
+        "      Frontier_DeconLaisses = Frontier_DeconLaisses - rm;",
+        "      if (got < n) { Frontier_DeconPlein = true; fin = Frontier_DeconTotal; break; }",
+        "    } else {",
+        "      string rec = Frontier_DeconRecette(t);",
+        "      if (rec == null) {",
+        "        int pid2 = Frontier_DeconPickup(t);",
+        "        int got2 = Frontier_DeconVerser(Frontier_DeconCS, pid2, n);",
+        "        int rm2 = Frontier_DeconRetirer(Frontier_DeconSt, Frontier_DeconPos, i, i + got2);",
+        "        Frontier_DeconRetires = Frontier_DeconRetires + rm2;",
+        "        Frontier_DeconLaisses = Frontier_DeconLaisses - rm2;",
+        "        if (got2 < n) { Frontier_DeconPlein = true; fin = Frontier_DeconTotal; break; }",
+        "      } else {",
+        "        int k = n;",
+        "        bool any = false;",
+        "        List<int> ids = new List<int>();",
+        "        List<int> qs = new List<int>();",
+        "        int p = 0;",
+        "        while (p < rec.Length) {",
+        "          int f = rec.IndexOf(',', p);",
+        "          if (f < 0) { f = rec.Length; }",
+        "          string paire = rec.Substring(p, f - p);",
+        "          p = f + 1;",
+        "          int c2 = paire.IndexOf(':');",
+        "          if (c2 <= 0) { continue; }",
+        "          int id = int.Parse(paire.Substring(0, c2));",
+        "          int q = int.Parse(paire.Substring(c2 + 1));",
+        "          if (q <= 0) { continue; }",
+        "          int need = q * n;",
+        "          int got = Frontier_DeconVerser(Frontier_DeconCS, id, need);",
+        "          if (got > 0) { any = true; }",
+        "          ids.Add(id);",
+        "          qs.Add(q);",
+        "          int ki = got / q;",
+        "          if (ki < k) { k = ki; }",
+        "        }",
+        "        if (k < 0) { k = 0; }",
+        "        if (k > n) { k = n; }",
+        "        if (k < n) {",
+        "          for (int x = 0; x < ids.Count; x++) {",
+        "            int extra = qs[x] * (n - k);",
+        "            if (extra > 0) { Frontier_DeconReprendre(Frontier_DeconCS, ids[x], extra); }",
+        "          }",
+        "        }",
+        "        if (k <= 0) {",
+        "          if (any) { Frontier_DeconAfficher('Coffres " + DECON_PREFIX
+        + " pleins (rollback)'); }",
+        "          Frontier_DeconPlein = true;",
+        "          fin = Frontier_DeconTotal;",
+        "          break;",
+        "        }",
+        "        int rm3 = Frontier_DeconRetirer(Frontier_DeconSt, Frontier_DeconPos, i, i + k);",
+        "        Frontier_DeconRetires = Frontier_DeconRetires + rm3;",
+        "        Frontier_DeconLaisses = Frontier_DeconLaisses - rm3;",
+        "        if (k < n) { Frontier_DeconPlein = true; fin = Frontier_DeconTotal; break; }",
+        "      }",
+        "    }",
+        "    i = j;",
+        "  }",
+        "  Frontier_DeconCur = fin;",
+        "  if (Frontier_DeconCur < Frontier_DeconTotal && !Frontier_DeconPlein) {",
+        "    Frontier_DeconAfficherEcran('Demontage ' + Frontier_DeconCur + '/' + Frontier_DeconTotal);",
+        "    CallLater(Frontier_DeconDelay, Frontier_DeconTick);",
+        "  } else {",
+        "    string res = 'DEMONTAGE: ' + Frontier_DeconRetires + '/' + Frontier_DeconTotal + ' blocs retires';",
+        "    if (Frontier_DeconPlein) { res = res + ' (coffres pleins, ' + Frontier_DeconLaisses + ' laisses)'; }",
+        "    Frontier_DeconAfficher(res + ' - structure ' + Frontier_DeconSt.Id);",
+        "    Frontier_DeconEnCours = false;",
+        "    Frontier_DeconSt = null;",
+        "    Frontier_DeconMaison = null;",
+        "    Frontier_DeconCS = null;",
+        "    Frontier_DeconPos = null;",
+        "    Frontier_DeconTypes = null;",
+        "  }",
+        "}",
+        "void Frontier_DeconBlocs() { Frontier_DeconLancer(0); }",
+        "void Frontier_DeconRessources() { Frontier_DeconLancer(1); }",
+    ]
+    return '<nl>'.join(L)
+
+
+def _fonc_outils() -> str:
+    """Outils rapides : stats structure, vidage des containers TRASH, et le
+    helper de log commun. Tout passe par l'API Eleon.Modding ; pas de mod."""
+    L = [
+        "void Frontier_LogTools(string s) {",
+        "  UnityEngine.Debug.Log('APP-TOOLS: ' + s);",
+        "  Frontier_EcrireEcran(LocalStructure, '" + LOG_LCD + "', s);",
+        "}",
+        "void Frontier_StatsAfficher() {",
+        "  Frontier_Trace('stats');",
+        "  if (LocalStructure == null) { Frontier_LogTools('stats: structure introuvable'); return; }",
+        "  IStructure st = LocalStructure;",
+        "  string s = '';",
+        "  if (st.Entity != null) { s = st.Entity.Name + ' [' + st.Entity.Type + ']'; }",
+        "  s = s + '\\nBlocs ' + st.BlockCount + '  Devices ' + st.DeviceCount;",
+        "  s = s + '\\nMasse ' + (int)st.TotalMass + ' kg';",
+        "  s = s + '\\nFuel ' + (int)st.FuelTank.Content + '/' + (int)st.FuelTank.Capacity;",
+        "  s = s + '\\nO2 ' + (int)st.OxygenTank.Content + '/' + (int)st.OxygenTank.Capacity;",
+        "  s = s + '\\nPentaxid ' + (int)st.PentaxidTank.Content + '/' + (int)st.PentaxidTank.Capacity;",
+        "  s = s + '\\nBouclier ' + (st.IsShieldActive ? 'ON' : 'OFF') + ' ' + st.ShieldLevel;",
+        "  s = s + '\\nDegats ' + (int)(st.DamageLevel * 100f) + '%';",
+        "  s = s + '\\nPuissance ' + st.PowerOutCapacity + '/' + st.PowerConsumption;",
+        "  IPlayer pil = st.Pilot;",
+        "  s = s + '\\nPilote ' + (pil != null ? pil.Name : 'aucun');",
+        "  List<IPlayer> pass = st.GetPassengers();",
+        "  int np = pass == null ? 0 : pass.Count;",
+        "  s = s + '\\nPassagers ' + np;",
+        "  if (pass != null) {",
+        "    for (int i = 0; i < np && i < 5; i++) { s = s + ' ' + pass[i].Name; }",
+        "  }",
+        "  List<IStructure> dock = st.GetDockedVessels();",
+        "  int nd = dock == null ? 0 : dock.Count;",
+        "  s = s + '\\nAmmarres ' + nd;",
+        "  if (dock != null) {",
+        "    for (int i = 0; i < nd && i < 5; i++) {",
+        "      IStructure d = dock[i];",
+        "      if (d == null) { continue; }",
+        "      string dn = d.Entity != null ? d.Entity.Name : ('#' + d.Id);",
+        "      s = s + '\\n  ' + dn + ' fuel ' + (int)d.FuelTank.Content + '/' + (int)d.FuelTank.Capacity;",
+        "    }",
+        "  }",
+        "  Frontier_EcrireEcran(st, '" + STATS_LCD + "', s);",
+        "  UnityEngine.Debug.Log('APP-TOOLS: stats ' + st.Id);",
+        "}",
+        "void Frontier_TrashVider() {",
+        "  Frontier_Trace('vider');",
+        "  if (LocalStructure == null) { Frontier_LogTools('vider: structure introuvable'); return; }",
+        "  string[] noms = LocalStructure.GetAllCustomDeviceNames();",
+        "  if (noms == null) { Frontier_LogTools('vider: aucun device'); return; }",
+        "  Array.Sort(noms);",
+        "  int piles = 0;",
+        "  int items = 0;",
+        "  int conts = 0;",
+        "  foreach (string n in noms) {",
+        "    if (n == null) { continue; }",
+        "    if (n != '" + TRASH_NAME + "' && !n.StartsWith('" + TRASH_NAME + "_')) { continue; }",
+        "    IContainer c = LocalStructure.GetDevice<IContainer>(n);",
+        "    if (c == null) { continue; }",
+        "    List<ItemStack> l = c.GetContent();",
+        "    if (l != null) {",
+        "      foreach (var st in l) { piles = piles + 1; items = items + st.count; }",
+        "    }",
+        "    c.Clear();",
+        "    conts = conts + 1;",
+        "  }",
+        "  Frontier_LogTools('TRASH: ' + conts + ' container(s), ' + piles + ' piles / ' + items + ' items vides');",
+        "}",
+    ]
+    return '<nl>'.join(L)
+
+
+def _fonc_transfert() -> str:
+    """Transfert manuel d'un container vers un autre, y compris une autre
+    structure chargee (`SOURCE>#ID:DEST`). Reprend Frontier_Deposer/Retirer :
+    AddItems renvoie 0, on mesure par delta et on annule le depassement."""
+    L = [
+        "void Frontier_Transferer() {",
+        "  Frontier_Trace('transfert');",
+        "  if (LocalStructure == null) { Frontier_LogTools('transfert: structure introuvable'); return; }",
+        "  if (!IsInputOk()) { return; }",
+        "  string txt = InputResultAsString();",
+        "  if (txt == null) { Frontier_LogTools('transfert: entree vide'); return; }",
+        "  txt = txt.Trim();",
+        "  int p = txt.IndexOf('>');",
+        "  if (p <= 0) { Frontier_LogTools('transfert: format SOURCE>DEST attendu'); return; }",
+        "  string srcNom = txt.Substring(0, p).Trim();",
+        "  string dstSpec = txt.Substring(p + 1).Trim();",
+        "  if (srcNom == '') { Frontier_LogTools('transfert: source vide'); return; }",
+        "  IStructure dstSt = LocalStructure;",
+        "  string dstNom = dstSpec;",
+        "  if (dstSpec.StartsWith('#')) {",
+        "    int c = dstSpec.IndexOf(':');",
+        "    if (c <= 1) { Frontier_LogTools('transfert: format #ID:DEST attendu'); return; }",
+        "    int id;",
+        "    if (!int.TryParse(dstSpec.Substring(1, c - 1), out id)) { Frontier_LogTools('transfert: ID invalide'); return; }",
+        "    dstNom = dstSpec.Substring(c + 1).Trim();",
+        "    dstSt = GetStructure(id);",
+        "    if (dstSt == null) { Frontier_LogTools('transfert: structure #' + id + ' introuvable ou non chargee'); return; }",
+        "  }",
+        "  if (dstNom == '') { Frontier_LogTools('transfert: destination vide'); return; }",
+        "  IContainer src = LocalStructure.GetDevice<IContainer>(srcNom);",
+        "  if (src == null) { Frontier_LogTools('transfert: source ' + srcNom + ' introuvable'); return; }",
+        "  IContainer dst = dstSt.GetDevice<IContainer>(dstNom);",
+        "  if (dst == null) { Frontier_LogTools('transfert: destination ' + dstNom + ' introuvable'); return; }",
+        "  if (srcNom == dstNom && dstSt.Id == LocalStructure.Id) { Frontier_LogTools('transfert: source = destination'); return; }",
+        "  int total = 0;",
+        "  int piles = 0;",
+        "  List<ItemStack> lots = src.GetContent();",
+        "  if (lots == null) { Frontier_LogTools('transfert: source vide'); return; }",
+        "  foreach (var lot in lots) {",
+        "    if (lot == null || lot.count <= 0) { continue; }",
+        "    int mv = Frontier_Deposer(dst, lot.id, lot.count);",
+        "    if (mv > 0) {",
+        "      int out2 = Frontier_Retirer(src, lot.id, mv);",
+        "      if (out2 < mv) { Frontier_Retirer(dst, lot.id, mv - out2); }",
+        "      total = total + out2;",
+        "      piles = piles + 1;",
+        "    }",
+        "  }",
+        "  Frontier_LogTools('TRANSFERT ' + srcNom + '>' + dstNom + ': ' + total + ' items, ' + piles + ' piles');",
+        "}",
+    ]
+    return '<nl>'.join(L)
+
+
+def _fonc_radar() -> str:
+    """Radar : entites chargees autour de la structure, une fois ou en auto
+    toutes les 10 s. Pas de scan de blocs, donc pas de hitch ; ecran dédié
+    ECRAN_RADAR (les AFFICHAGE* du tri ne sont pas touches)."""
+    L = [
+        "static int Frontier_RadarRange = 5000;",
+        "static bool Frontier_RadarAutoOn = false;",
+        "static IStructure Frontier_RadarMaison = null;",
+        "int Frontier_RadarLireRayon() {",
+        "  int r = 5000;",
+        "  string v = InputResultAsString();",
+        "  if (v != null && v.Trim() != '') { int x; if (int.TryParse(v.Trim(), out x)) { r = x; } }",
+        "  if (r < 100) { r = 100; }",
+        "  if (r > 50000) { r = 50000; }",
+        "  Frontier_RadarRange = r;",
+        "  return r;",
+        "}",
+        "void Frontier_RadarAfficher(int r) {",
+        "  if (Frontier_RadarMaison == null) { Frontier_RadarMaison = LocalStructure; }",
+        "  if (Frontier_RadarMaison == null || Frontier_RadarMaison.Entity == null) { return; }",
+        "  IStructure st = Frontier_RadarMaison;",
+        "  Vector3 basePos = st.Entity.Position;",
+        "  List<IEntity> l = new List<IEntity>();",
+        "  foreach (var kv in ModManager.ModApi.ClientPlayfield.Entities) {",
+        "    IEntity e = kv.Value;",
+        "    if (e == null) { continue; }",
+        "    if (e.Id == st.Id) { continue; }",
+        "    EntityType ty = e.Type;",
+        "    if (ty == EntityType.Player || ty == EntityType.AstRes || ty == EntityType.AstVoxel || ty == EntityType.Animal || ty == EntityType.Item || ty == EntityType.DropContainer || ty == EntityType.PlayerBackpack) { continue; }",
+        "    float d = Vector3.Distance(basePos, e.Position);",
+        "    if (d > (float)r) { continue; }",
+        "    l.Add(e);",
+        "  }",
+        "  l.Sort(delegate(IEntity a, IEntity b) {",
+        "    return Vector3.Distance(basePos, a.Position).CompareTo(Vector3.Distance(basePos, b.Position));",
+        "  });",
+        "  string s = 'RADAR ' + r + ' m (' + l.Count + ')\\n';",
+        "  int n = 0;",
+        "  foreach (IEntity e in l) {",
+        "    if (n >= 30) { s = s + '...\\n'; break; }",
+        "    float d = Vector3.Distance(basePos, e.Position);",
+        "    s = s + e.Type.ToString() + ' ' + e.Name + ' #' + e.Id + ' ' + (int)d + 'm\\n';",
+        "    n = n + 1;",
+        "  }",
+        "  if (l.Count == 0) { s = s + 'Rien dans le rayon'; }",
+        "  Frontier_EcrireEcran(st, '" + RADAR_LCD + "', s);",
+        "  UnityEngine.Debug.Log('APP-TOOLS: radar ' + l.Count + ' entites');",
+        "}",
+        "void Frontier_RadarScan() {",
+        "  Frontier_Trace('radar');",
+        "  if (LocalStructure == null) { return; }",
+        "  Frontier_RadarMaison = LocalStructure;",
+        "  Frontier_RadarAfficher(Frontier_RadarLireRayon());",
+        "}",
+        "void Frontier_RadarAuto() {",
+        "  Frontier_Trace('radar auto');",
+        "  if (LocalStructure == null) { return; }",
+        "  Frontier_RadarMaison = LocalStructure;",
+        "  Frontier_RadarRange = Frontier_RadarLireRayon();",
+        "  Frontier_RadarAfficher(Frontier_RadarRange);",
+        # une seule boucle CallLater : un 2e AUTO ne doit pas en empiler une
+        "  if (Frontier_RadarAutoOn) { return; }",
+        "  Frontier_RadarAutoOn = true;",
+        "  CallLater(" + str(RADAR_AUTO_S) + ".0f, Frontier_RadarTick);",
+        "}",
+        "void Frontier_RadarTick() {",
+        "  if (!Frontier_RadarAutoOn) { return; }",
+        "  Frontier_RadarAfficher(Frontier_RadarRange);",
+        "  CallLater(" + str(RADAR_AUTO_S) + ".0f, Frontier_RadarTick);",
+        "}",
+        "void Frontier_RadarStop() {",
+        "  Frontier_RadarAutoOn = false;",
+        "  UnityEngine.Debug.Log('APP-TOOLS: radar auto stoppe');",
+        "}",
+    ]
+    return '<nl>'.join(L)
+
+
+def _fonc_ambiance() -> str:
+    """Lumieres (toutes celles de la structure) + devices `POWER_*`.
+    ILight expose couleur/intensite/clignotement ; IBlock.Set(active) pour
+    les devices nommes POWER_ (aucun device non marque n'est touche)."""
+    L = [
+        "void Frontier_Lumieres(int mode) {",
+        "  Frontier_Trace('lumieres');",
+        "  if (LocalStructure == null) { return; }",
+        "  IDevicePosList l = LocalStructure.GetDevices(DeviceTypeName.Light);",
+        "  if (l == null) { return; }",
+        "  int n = 0;",
+        "  for (int i = 0; i < l.Count; i++) {",
+        "    ILight li = LocalStructure.GetDevice<ILight>(l.GetAt(i));",
+        "    if (li == null) { continue; }",
+        "    if (mode == 0) { li.SetColor(new Color(1f, 1f, 1f)); li.SetIntensity(1f); li.SetBlinkData(0f, 0f, 0f); }",
+        "    else if (mode == 1) { li.SetColor(new Color(1f, 0.1f, 0.1f)); li.SetIntensity(1f); li.SetBlinkData(0f, 0f, 0f); }",
+        "    else if (mode == 2) { li.SetColor(new Color(0.1f, 1f, 0.1f)); li.SetIntensity(1f); li.SetBlinkData(0f, 0f, 0f); }",
+        "    else if (mode == 3) { li.SetColor(new Color(1f, 0.1f, 0.1f)); li.SetIntensity(1f); li.SetBlinkData(1f, 0.5f, 0f); }",
+        "    else if (mode == 4) { li.SetBlinkData(0f, 0f, 0f); }",
+        "    else if (mode == 5) { li.SetIntensity(0f); }",
+        "    else if (mode == 6) { li.SetIntensity(1f); }",
+        "    n = n + 1;",
+        "  }",
+        "  Frontier_LogTools('LUMIERES: ' + n + ' lampes, mode ' + mode);",
+        "}",
+        "void Frontier_Power(bool active) {",
+        "  Frontier_Trace('power');",
+        "  if (LocalStructure == null) { return; }",
+        "  string[] noms = LocalStructure.GetAllCustomDeviceNames();",
+        "  if (noms == null) { return; }",
+        "  Array.Sort(noms);",
+        "  int n = 0;",
+        "  foreach (string nom in noms) {",
+        "    if (nom == null || !nom.StartsWith('" + POWER_PREFIX + "')) { continue; }",
+        "    List<VectorInt3> pos = LocalStructure.GetDevicePositions(nom);",
+        "    if (pos == null) { continue; }",
+        "    for (int i = 0; i < pos.Count; i++) {",
+        "      IBlock b = LocalStructure.GetBlock(pos[i]);",
+        "      if (b == null) { continue; }",
+        "      b.Set(null, null, null, active);",
+        "      n = n + 1;",
+        "    }",
+        "  }",
+        "  Frontier_LogTools('POWER_: ' + n + ' bloc(s) ' + (active ? 'actives' : 'desactives'));",
+        "}",
+    ]
+    return '<nl>'.join(L)
+
+
+def _arbre(info: dict, decon: dict) -> str:
     """Genere le texte complet de la section APPS (hub + noeuds) pour
     insertion entre APPS_MARKER et TRADERS_MARKER dans Dialogues.ecf.
     Les declarations Variables du hub et du noeud Apprendre restent dans
@@ -1215,8 +2251,12 @@ def _arbre(info: dict) -> str:
            '  OptionNext_7: Frontier_AppAtelier_AideOuverture\n'
            '  Option_8: "APPROVISIONNER les coffres de craft"\n'
            '  OptionNext_8: Frontier_AppAtelier_Appro\n'
-           '  Option_9: "Quitter"\n'
-           '  OptionNext_9: End\n'
+           '  Option_9: "DEMONTER une structure (noyau DEMANTELER)"\n'
+           '  OptionNext_9: Frontier_AppAtelier_Decon\n'
+           '  Option_10: "OUTILS RAPIDES (transfert, stats, radar)"\n'
+           '  OptionNext_10: Frontier_AppAtelier_Outils\n'
+           '  Option_11: "Quitter"\n'
+           '  OptionNext_11: End\n'
            '}\n'
            '{ +Dialogue Name: Frontier_AppAtelier_Apprendre\n'
            '  NPCName: "Console d\'atelier"\n'
@@ -1301,11 +2341,115 @@ def _arbre(info: dict) -> str:
            '  Output: "Tri effectué."\n'
            '  Option_1: "Retour"\n'
            '  OptionNext_1: Frontier_AppAtelier\n'
+           '}\n'
+           '{ +Dialogue Name: Frontier_AppAtelier_Decon\n'
+           '  NPCName: "Console d\'atelier"\n'
+           f'  Output: "Demontage : noyau renomme {DECON_MARK}, coffres '
+           f'{DECON_PREFIX} (DECON_1, DECON_A...) sur cette structure. Le '
+           'demontage prend ~10 s et les blocs disparaissent '
+           'progressivement ; le noyau reste en place. Resultat sur les '
+           f'ecrans {DECON_LCD} et le journal."\n'
+           f'  Functions: "{_fonc_decon(decon)}"\n'
+           '  Option_1: "DEMONTER en BLOCS (100 %)"\n'
+           '  OptionExecute_1: "Frontier_DeconBlocs()"\n'
+           '  OptionNext_1: Frontier_AppAtelier_Decon\n'
+           '  Option_2: "DEMONTER en RESSOURCES (100 %)"\n'
+           '  OptionExecute_2: "Frontier_DeconRessources()"\n'
+           '  OptionNext_2: Frontier_AppAtelier_Decon\n'
+           '  Option_3: "Retour"\n'
+           '  OptionNext_3: Frontier_AppAtelier\n'
+           '}\n'
+           '{ +Dialogue Name: Frontier_AppAtelier_Outils\n'
+           '  NPCName: "Console d\'atelier"\n'
+           f'  Output: "Outils rapides. Transfert = SOURCE>DEST '
+           f'(ou SOURCE>#ID:DEST). Stats sur {STATS_LCD}, radar sur '
+           f'{RADAR_LCD}, resultats sur {LOG_LCD}."\n'
+           f'  Functions: "{_fonc_outils()}"\n'
+           '  Option_1: "TRANSFERER un container"\n'
+           '  OptionNext_1: Frontier_AppAtelier_Transfert\n'
+           '  Option_2: "STATS du vaisseau"\n'
+           '  OptionExecute_2: "Frontier_StatsAfficher()"\n'
+           '  OptionNext_2: Frontier_AppAtelier_Outils\n'
+           '  Option_3: "RADAR"\n'
+           '  OptionNext_3: Frontier_AppAtelier_Radar\n'
+           '  Option_4: "AMBIANCE (lumieres / POWER_)"\n'
+           '  OptionNext_4: Frontier_AppAtelier_Ambiance\n'
+           '  Option_5: "VIDER les containers TRASH"\n'
+           '  OptionExecute_5: "Frontier_TrashVider()"\n'
+           '  OptionNext_5: Frontier_AppAtelier_Outils\n'
+           '  Option_6: "Retour"\n'
+           '  OptionNext_6: Frontier_AppAtelier\n'
+           '}\n'
+           '{ +Dialogue Name: Frontier_AppAtelier_Transfert\n'
+           '  NPCName: "Console d\'atelier"\n'
+           '  Output: "Tapez SOURCE>DEST sur cette structure, ou '
+           'SOURCE>#ID:DEST pour une autre structure chargee (ID visible '
+           'dans le menu P)."\n'
+           '  Input: "SOURCE>DEST :"\n'
+           f'  Functions: "{_fonc_transfert()}"\n'
+           '  Option_1: "TRANSFERER"\n'
+           '  OptionExecute_1: "Frontier_Transferer()"\n'
+           '  OptionNext_1: Frontier_AppAtelier_Outils\n'
+           '  Option_2: "Retour"\n'
+           '  OptionNext_2: Frontier_AppAtelier_Outils\n'
+           '}\n'
+           '{ +Dialogue Name: Frontier_AppAtelier_Radar\n'
+           '  NPCName: "Console d\'atelier"\n'
+           f'  Output: "Radar des entites chargees, ecran {RADAR_LCD}. '
+           'Rayon 100 a 50000 m ; AUTO toutes les 10 s."\n'
+           '  Input: "Rayon en metres (defaut 5000) :"\n'
+           f'  Functions: "{_fonc_radar()}"\n'
+           '  Option_1: "SCANNER"\n'
+           '  OptionExecute_1: "Frontier_RadarScan()"\n'
+           '  OptionNext_1: Frontier_AppAtelier_Radar\n'
+           '  Option_2: "AUTO (10 s)"\n'
+           '  OptionExecute_2: "Frontier_RadarAuto()"\n'
+           '  OptionNext_2: Frontier_AppAtelier_Radar\n'
+           '  Option_3: "STOP AUTO"\n'
+           '  OptionExecute_3: "Frontier_RadarStop()"\n'
+           '  OptionNext_3: Frontier_AppAtelier_Radar\n'
+           '  Option_4: "Retour"\n'
+           '  OptionNext_4: Frontier_AppAtelier_Outils\n'
+           '}\n'
+           '{ +Dialogue Name: Frontier_AppAtelier_Ambiance\n'
+           '  NPCName: "Console d\'atelier"\n'
+           '  Output: "Lumieres de la structure ; devices dont le nom '
+           f'commence par {POWER_PREFIX} uniquement."\n'
+           f'  Functions: "{_fonc_ambiance()}"\n'
+           '  Option_1: "LUMIERES BLANCHES"\n'
+           '  OptionExecute_1: "Frontier_Lumieres(0)"\n'
+           '  OptionNext_1: Frontier_AppAtelier_Ambiance\n'
+           '  Option_2: "LUMIERES ROUGES"\n'
+           '  OptionExecute_2: "Frontier_Lumieres(1)"\n'
+           '  OptionNext_2: Frontier_AppAtelier_Ambiance\n'
+           '  Option_3: "LUMIERES VERTES"\n'
+           '  OptionExecute_3: "Frontier_Lumieres(2)"\n'
+           '  OptionNext_3: Frontier_AppAtelier_Ambiance\n'
+           '  Option_4: "CLIGNOTANT ROUGE"\n'
+           '  OptionExecute_4: "Frontier_Lumieres(3)"\n'
+           '  OptionNext_4: Frontier_AppAtelier_Ambiance\n'
+           '  Option_5: "STOP CLIGNOTEMENT"\n'
+           '  OptionExecute_5: "Frontier_Lumieres(4)"\n'
+           '  OptionNext_5: Frontier_AppAtelier_Ambiance\n'
+           '  Option_6: "TOUT ETEINDRE"\n'
+           '  OptionExecute_6: "Frontier_Lumieres(5)"\n'
+           '  OptionNext_6: Frontier_AppAtelier_Ambiance\n'
+           '  Option_7: "TOUT ALLUMER"\n'
+           '  OptionExecute_7: "Frontier_Lumieres(6)"\n'
+           '  OptionNext_7: Frontier_AppAtelier_Ambiance\n'
+           f'  Option_8: "ACTIVER {POWER_PREFIX}*"\n'
+           '  OptionExecute_8: "Frontier_Power(true)"\n'
+           '  OptionNext_8: Frontier_AppAtelier_Ambiance\n'
+           f'  Option_9: "DESACTIVER {POWER_PREFIX}*"\n'
+           '  OptionExecute_9: "Frontier_Power(false)"\n'
+           '  OptionNext_9: Frontier_AppAtelier_Ambiance\n'
+           '  Option_10: "Retour"\n'
+           '  OptionNext_10: Frontier_AppAtelier_Outils\n'
            '}')
     return hub
 
 
-def _write_dialogues(sc: Path, info: dict) -> None:
+def _write_dialogues(sc: Path, info: dict, decon: dict) -> None:
     dlg = _read(sc / 'Dialogues.ecf').rstrip('\n')
     i_tr = dlg.find(TRADERS_MARKER)
     i_ap = dlg.find(APPS_MARKER)
@@ -1318,7 +2462,7 @@ def _write_dialogues(sc: Path, info: dict) -> None:
     else:
         tete = dlg
     suite = dlg[i_tr:].rstrip('\n') if i_tr >= 0 else ''
-    partie = APPS_MARKER + '\n' + _arbre(info)
+    partie = APPS_MARKER + '\n' + _arbre(info, decon)
     if suite:
         nouveau = tete + '\n\n' + partie + '\n\n' + suite + '\n'
     else:
@@ -1341,15 +2485,27 @@ def _merge_loc_apps(loc_text: str) -> str:
 
 def regen_apps(scenario_root: str | Path) -> dict:
     root = Path(scenario_root)
+    # bloc APPS = modele du bundle modelsFrontier + TechTreeNames Frontier :
+    # hors Frontier-FR, l'ecriture casserait l'UI du constructeur (03/12).
+    from core.console_traders import frontier_bundle_ok
+    if not frontier_bundle_ok(root):
+        raise RuntimeError(
+            "bundle modelsFrontier absent : les consoles APPS Frontier ne "
+            "sont pas disponibles dans ce scenario")
     sc = root / 'Content' / 'Configuration'
-    info = _catalogue(_read(sc / 'ItemsConfig.ecf'),
-                      _read(sc / 'BlocksConfig.ecf'),
+    items_txt = _read(sc / 'ItemsConfig.ecf')
+    blocks_txt = _read(sc / 'BlocksConfig.ecf')
+    tpl_txt = _read(sc / 'Templates.ecf')
+    info = _catalogue(items_txt, blocks_txt,
                       _read(sc / 'TraderNPCConfig.ecf'))
-    blocks_new, blk_added = _merge_blocks(_read(sc / 'BlocksConfig.ecf'))
+    # tables lues AVANT _merge_blocks : les blocs/recettes de la console
+    # n'ont pas de template, les ajouter ne changerait rien au demontage.
+    decon = _decon_tables(items_txt, blocks_txt, tpl_txt)
+    blocks_new, blk_added = _merge_blocks(blocks_txt)
     _write(sc / 'BlocksConfig.ecf', blocks_new)
-    tpl_new, tpl_added = _merge_templates(_read(sc / 'Templates.ecf'))
+    tpl_new, tpl_added = _merge_templates(tpl_txt)
     _write(sc / 'Templates.ecf', tpl_new)
-    _write_dialogues(sc, info)
+    _write_dialogues(sc, info, decon)
     par_cat: dict = {}
     for val in info.values():
         code = val.split('|', 1)[0]
@@ -1363,4 +2519,6 @@ def regen_apps(scenario_root: str | Path) -> dict:
     _write(loc, _merge_loc_apps(
         loc.read_text(encoding='utf-8-sig') if loc.is_file() else ''))
     return {'apps_items': len(info), 'apps_routes': len(info),
-            'apps_block': blk_added, 'apps_template': tpl_added}
+            'apps_block': blk_added, 'apps_template': tpl_added,
+            'decon_recettes': decon['n_recettes'],
+            'decon_pickups': decon['n_pickups']}

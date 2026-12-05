@@ -7908,8 +7908,8 @@
   "en": "Clamp to"
  },
  "balance.plafond_tip": {
-  "fr": "Valeur utilisée par la politique « Plafonner à » (max par bloc).",
-  "en": "Value used by the \"Clamp to\" policy (max per block)."
+  "fr": "Valeur utilisée par « Plafonner à » (maximum), « Plancher à » (minimum) et « Fixer à » (valeur imposée), par bloc.",
+  "en": "Value used by \"Clamp to\" (max), \"Floor to\" (min) and \"Set to\" (imposed value), per block."
  },
  "balance.col_file": {
   "fr": "Fichier",
@@ -15322,5 +15322,73 @@
  "pda.val.a14_crafted_machines": {
   "fr": "ItemsCrafted : Names attend des MACHINES de craft (Constructor..., FoodProcessor...) et Types l'item fabriqué. Un nom d'item dans Names ne crée jamais l'événement (« Cannot create 'ItemsCrafted' event ») et le craft de l'objet crash l'évaluation (NRE IsRequiredType). Mettre l'item fabriqué dans Types.",
   "en": "ItemsCrafted: Names expects CRAFTING MACHINES (Constructor..., FoodProcessor...) and Types the crafted item. An item name in Names never creates the event (\"Cannot create 'ItemsCrafted' event\") and crafting it crashes evaluation (IsRequiredType NRE). Put the crafted item in Types."
+ },
+ "balance.policy_plancher": {
+  "fr": "Plancher à",
+  "en": "Floor to"
+ },
+ "balance.policy_fixer": {
+  "fr": "Fixer à",
+  "en": "Set to"
+ },
+ "balance.stale": {
+  "fr": "Réglages modifiés : relance l'analyse.",
+  "en": "Settings changed: run the analysis again."
+ },
+ "balance.families_btn": {
+  "fr": "Familles…",
+  "en": "Families…"
+ },
+ "balance.families_tip": {
+  "fr": "Une valeur par famille (ou « Tout » pour toutes).",
+  "en": "One value per family (or \"All\" for every one)."
+ },
+ "balance.families_title": {
+  "fr": "Valeurs par famille — {rule}",
+  "en": "Per-family values — {rule}"
+ },
+ "balance.families_help": {
+  "fr": "Coche « Tout » pour une seule valeur, ou une ou plusieurs familles pour des valeurs distinctes ({rule}).",
+  "en": "Tick \"All\" for one value, or one or more families for distinct values ({rule})."
+ },
+ "balance.families_ok": {
+  "fr": "Valider",
+  "en": "OK"
+ },
+ "balance.all_families": {
+  "fr": "Tout",
+  "en": "All"
+ },
+ "balance.families_count": {
+  "fr": "{n} familles",
+  "en": "{n} families"
+ },
+ "balance.col_family": {
+  "fr": "Famille",
+  "en": "Family"
+ },
+ "balance.col_value": {
+  "fr": "Valeur",
+  "en": "Value"
+ },
+ "prodsync.explain": {
+  "fr": "Dossier de production = le scénario que le JEU charge (…/Content/Scenarios/<nom>). L'application y copie vos modifications ; ne l'ouvrez jamais comme copie de travail. Après une publication Workshop, le jeu renomme ce dossier en <nom>__<ID> : c'est CE dossier qu'il faut choisir.",
+  "en": "Production folder = the scenario the GAME loads (…/Content/Scenarios/<name>). The app copies your changes into it; never open it as a working copy. After a Workshop publication the game renames it to <name>__<ID>: pick THAT folder."
+ },
+ "prodsync.workshop_warn": {
+  "fr": "Ne vous abonnez pas à votre propre scénario : une copie souscrite ne peut pas être publiée (le jeu refuse) et elle est écrasée à chaque mise à jour. Pour tester l'expérience joueur, utilisez un second compte Steam, puis désabonnez-vous.",
+  "en": "Do not subscribe to your own scenario: a subscribed copy cannot be published (the game refuses) and it is overwritten at every update. To test the player experience, use a second Steam account, then unsubscribe."
+ },
+ "prodsync.workshop_id": {
+  "fr": "Dossier lié à l'item Workshop {n}.",
+  "en": "Folder bound to Workshop item {n}."
+ },
+ "prodsync.not_scenario": {
+  "fr": "Ce dossier ne ressemble pas à un scénario (Content/ et Playfields/ absents).",
+  "en": "This folder does not look like a scenario (Content/ and Playfields/ missing)."
+ },
+ "prodsync.browse_tip": {
+  "fr": "Choisir le dossier du scénario chargé par le jeu (…/Content/Scenarios/<nom>__<ID> après publication).",
+  "en": "Pick the scenario folder the game loads (…/Content/Scenarios/<name>__<ID> after publishing)."
  }
 }

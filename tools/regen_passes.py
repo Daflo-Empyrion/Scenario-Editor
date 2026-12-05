@@ -77,13 +77,19 @@ def main() -> int:
     prod = Path(args.sync_prod) if args.sync_prod else None
     for row in rows:
         path = row["path"]
+        # EOL du fichier d'origine : `read()` normalise en LF, ecrire avec
+        # newline="" convertirait tout le playfield en LF.
+        eol = "\r\n" if b"\r\n" in path.read_bytes()[:4096] else "\n"
         central_backup(path, "regen")
         path.write_text(rewrite(row["text"], row["changes"]), encoding="utf-8",
-                        newline="")
+                        newline=eol)
         if prod:
             target = prod / "Playfields" / path.parent.name / path.name
             if target.parent.is_dir():
                 shutil.copy2(path, target)
+                cache = Path(str(target) + ".bin")
+                if cache.exists():
+                    cache.unlink()
     print(f"\napplique a {len(rows)} playfield(s)"
           + (f", copie vers {prod}" if prod else ""))
     restant = scan(scenario)

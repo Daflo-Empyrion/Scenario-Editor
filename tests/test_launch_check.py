@@ -985,6 +985,9 @@ def _build_conflict_scenario(tmp_path: Path) -> Path:
     pf = root / "Playfields" / "EdenSpaceA"
     pf.mkdir(parents=True)
     (pf / "space_dynamic.yaml").write_text(CONFLICT_SPACE, encoding="utf-8")
+    # marqueur du regime de conflit (la regle « aucune ressource » ne vaut
+    # qu'apres pass_mine_pois — cf. fausse erreur vanille du 03/12)
+    (root / "Prefabs" / "ConflictStarterMine.epb").write_bytes(b"")
     return root
 
 
@@ -1204,6 +1207,75 @@ def test_ecf_clean_scenario_has_no_reference_issue(tmp_path):
             or "absent(s) de la vanille" in i.message] == []
 
 
+def test_unbalanced_ecf_brace_is_an_error(tmp_path):
+    """Vecu 04/12 : un `}` orphelin dans BAIConfig.ecf -> « ECF config
+    Element contains an unexpected '}' ... ECF reading stopped » puis
+    « Config file BAIConfig missing » : le fichier entier est ignore, alors
+    que les scans de blocs restaient verts."""
+    root = _ecf_scenario(tmp_path)
+    conf = root / "Content" / "Configuration"
+    sain = ('{ Element Name: BehaviorPoolPreload\n'
+            '  Name: "Behaviors/Actions/AnimalMeleeAttack"\n'
+            '}\n')
+    (conf / "BAIConfig.ecf").write_text(sain, encoding="utf-8")
+    assert [i for i in run_launch_checks(root, "")
+            if "accolade desequilibree" in i.message] == []
+    (conf / "BAIConfig.ecf").write_text(sain + "}\n", encoding="utf-8")
+    fautifs = [i for i in run_launch_checks(root, "")
+               if "accolade desequilibree" in i.message]
+    assert len(fautifs) == 1 and fautifs[0].severity == "error"
+    assert fautifs[0].path.endswith("BAIConfig.ecf")
+
+
+def test_tech_tree_more_than_nine_levels_is_a_warning(tmp_path):
+    """Vecu 04/12 : l'ecran F3 ne dessine que 9 en-tetes de niveau par
+    categorie ; un CV a 11 niveaux distincts (8 et 11 hors echelle) laissait
+    les colonnes 20/25 sans libelle. Neuf niveaux distincts = aucun souci."""
+    from core.config_hygiene import scan_tech_tree_headers
+    from core.launch_check import _check_hygiene
+
+    root = _ecf_scenario(tmp_path)
+    conf = root / "Content" / "Configuration"
+
+    def blocs(levels):
+        return "".join(
+            "{ Block Name: B%d\n  UnlockLevel: %d\n"
+            '  TechTreeNames: "Capital Vessel"\n}\n' % (i, lv)
+            for i, lv in enumerate(levels))
+
+    (conf / "BlocksConfig.ecf").write_text(
+        blocs((1, 3, 5, 7, 10, 12, 15, 20, 25)), encoding="utf-8")
+    assert scan_tech_tree_headers(root) == []
+    assert [i for i in _check_hygiene(root)
+            if "9 en-tetes" in i.message] == []
+
+    (conf / "BlocksConfig.ecf").write_text(
+        blocs((1, 3, 5, 7, 8, 10, 11, 12, 15, 20, 25)), encoding="utf-8")
+    assert len(scan_tech_tree_headers(root)) == 1
+    fautifs = [i for i in _check_hygiene(root) if "9 en-tetes" in i.message]
+    assert len(fautifs) == 1 and fautifs[0].severity == "warning"
+
+
+def test_template_on_a_variant_block_is_a_warning(tmp_path):
+    """Vecu 04/12 : les variantes T2 avaient chacune leur Template en plus
+    du bloc groupe -> double entree dans le constructeur (craft separe +
+    clic droit), alors qu'une variante herite via TemplateRoot."""
+    from core.config_hygiene import scan_template_variant_recipes
+    from core.launch_check import _check_hygiene
+
+    root = _ecf_scenario(tmp_path)
+    conf = root / "Content" / "Configuration"
+    (conf / "BlocksConfig.ecf").write_text(
+        "{ Block Name: Base\n  ChildBlocks: Var\n}\n"
+        "{ Block Name: Var\n  TemplateRoot: Base\n}\n", encoding="utf-8")
+    (conf / "Templates.ecf").write_text(
+        "{ +Template Name: Base\n  Target: AdvC\n}\n"
+        "{ +Template Name: Var\n  Target: AdvC\n}\n", encoding="utf-8")
+    assert [v[2] for v in scan_template_variant_recipes(root)] == ["Var"]
+    fautifs = [i for i in _check_hygiene(root) if "VARIANTE" in i.message]
+    assert len(fautifs) == 1 and fautifs[0].severity == "warning"
+
+
 def test_lootgroup_in_containers_is_an_error(tmp_path):
     """Vecu 12/11 : 10 blocs `+LootGroup` ecrits dans Containers.ecf ->
     IndexOutOfRangeException dans EcfFile.ParseLines puis crash."""
@@ -1280,6 +1352,28 @@ def test_spawnzone_keys_in_spawnratezones_is_an_error(tmp_path):
     assert fautifs[0].path.endswith("Pf1/playfield_static.yaml")
 
 
+def test_poi_near_range_inverted_is_a_warning(tmp_path):
+    """Vecu 04/12 : `SpawnPOINearRange: [5000, 1500]` (GS_ConflictArid) — le
+    placeur lit le Min seul, les candidats sortent de la carte et le POI
+    echoue apres 2000 essais, avec ses enfants en cascade."""
+    from core.config_hygiene import scan_poi_near_range
+    from core.launch_check import _check_hygiene
+
+    root = _ecf_scenario(tmp_path)
+    pf = root / "Playfields" / "Pf1" / "playfield_static.yaml"
+    sain = ("PlayfieldType: Temperate\n"
+            "        - GroupName: TestPoi\n"
+            "          SpawnPOINearRange: [1500, 3500]\n")
+    pf.write_text(sain, encoding="utf-8")
+    assert scan_poi_near_range(root) == []
+    assert [i for i in _check_hygiene(root) if "SpawnPOINearRange" in i.message] == []
+    pf.write_text(sain.replace("[1500, 3500]", "[5000, 1500]"), encoding="utf-8")
+    assert len(scan_poi_near_range(root)) == 1
+    fautifs = [i for i in _check_hygiene(root) if "SpawnPOINearRange" in i.message]
+    assert len(fautifs) == 1 and fautifs[0].severity == "warning"
+    assert fautifs[0].path.endswith("Pf1/playfield_static.yaml")
+
+
 def test_pda_chapter_activation_must_be_a_sequence(tmp_path):
     """Vecu 12/11 : un `ChapterActivation:` ecrit en mapping fait jeter
     YamlDotNet « Expected 'SequenceStart', got 'MappingStart' » et le PDA
@@ -1313,11 +1407,15 @@ def _build_regen_scenario(tmp_path: Path) -> Path:
         "POIs:\n"
         "    Random:\n"
         "        - GroupName: R2XenuBases\n"
-        "          SpawnPOINear: [R2DroneBase]\n"
+        "          SpawnPOINear: [R2DroneBase, NativeAnchor]\n"
         "          Properties:\n"
         "            - Key: RegenAfter\n"
         "              Value: 720\n"
         "        - GroupName: R2DroneBase\n"
+        "          Properties:\n"
+        "            - Key: RegenAfter\n"
+        "              Value: 720\n"
+        "        - GroupName: NativeAnchor\n"
         "          Properties:\n"
         "            - Key: RegenAfter\n"
         "              Value: 720\n"
@@ -1341,12 +1439,12 @@ def _build_regen_scenario(tmp_path: Path) -> Path:
 
 
 def test_regen_policy_flags_only_outliers(tmp_path):
-    """Politique C + mines 72 h : la base et la mine a 90 min sortent, l'ancre
-    (R2DroneBase), le vaisseau, la mine deja a 4320 et le marchand restent."""
+    """Politique 03/12 : bases a 0 (dont nos `Conflict*`/`R2DroneBase`, meme
+    ancre), ancre NATIVE, vaisseau, mine a 4320 et marchand restent."""
     from core.config_hygiene import scan_regen_policy
     hors = scan_regen_policy(_build_regen_scenario(tmp_path))
     noms = {name for _pf, _ln, name, _old, _want in hors}
-    assert noms == {"R2XenuBases", "ConflictZiraxBases"}
+    assert noms == {"R2XenuBases", "ConflictZiraxBases", "R2DroneBase"}
     assert {want for *_r, want in hors} == {0}
 
 
@@ -1380,6 +1478,47 @@ def test_regen_mining_mine_goes_to_72h(tmp_path):
     assert len(ligne) == 1
     row, change = ligne[0]
     assert change[3] == MINE_CYCLE
+
+
+def test_regen_cpa_short_cycle_and_mission_protection(tmp_path):
+    """Politique 03/12 : CPA en cycle court sur POI de depart + conflit,
+    POI de mission intacts, reste a 0."""
+    from core.regen_policy import CPA_CYCLE, plan
+    root = _build_scenario(tmp_path)
+    pf = root / "Playfields" / "GS_ConflictArid"
+    pf.mkdir(parents=True)
+    blocs = ("ConflictZiraxBases", "EpsilonAuxT1", "ConflictStarterMine",
+             "AbandonedDojo", "RadosAuxT1Snow")
+    texte = "POIs:\n    Random:\n"
+    for nom in blocs:
+        texte += ("        - GroupName: " + nom + "\n"
+                  "          Properties:\n"
+                  "            - Key: RegenAfter\n"
+                  "              Value: 720\n")
+    (pf / "playfield_static.yaml").write_text(texte, encoding="utf-8")
+    pda = root / "Extras" / "PDA"
+    pda.mkdir(parents=True)
+    (pda / "PDA.yaml").write_text(
+        "Chapters:\n"
+        "  - ChapterTitle: pda_test\n"
+        "    Tasks:\n"
+        "      - TaskTitle: pda_test_T\n"
+        "        Actions:\n"
+        "          - ActionTitle: pda_test_A\n"
+        "            Check: NearPoi\n"
+        "            Names:\n"
+        "              - RadosAuxT1Snow\n"
+        "            TriggerDistance: 400\n", encoding="utf-8")
+
+    rows, _anchors = plan(root)
+    changements = {c[1]: c[3] for r in rows for c in r["changes"]}
+    assert changements == {
+        "ConflictZiraxBases": CPA_CYCLE,
+        "EpsilonAuxT1": CPA_CYCLE,
+        "ConflictStarterMine": CPA_CYCLE,
+        "AbandonedDojo": 0,
+    }
+    assert "RadosAuxT1Snow" not in changements        # POI de mission : intact
 
 
 def _build_material_scenario(tmp_path: Path, materiau: str) -> Path:
@@ -1542,6 +1681,28 @@ def test_dialogue_var_undeclared_is_an_error(tmp_path):
         var='Variable_1: "vendus", param1: int\n'
             '  Variable_2: "total", param1: int')
     assert scan_dialogue_vars(noeud) == []
+
+
+def test_dialogue_types_interface_et_table_numerique(tmp_path):
+    """Demontage (04/12) : les declarations a type de retour interface
+    (`IStructure F()`, `List<IContainer> G()`) sont de vrais membres, et une
+    table compacte `1167=1167` n'est PAS une auto-affectation — un
+    identifiant C# ne commence jamais par un chiffre."""
+    from core.config_hygiene import (scan_dialogue_fonctions_manquantes,
+                                     scan_dialogue_vars)
+    root = _build_dialogue_scenario(
+        tmp_path / "a",
+        "static string T = '1167=1167,1171=1171';<nl>"
+        "IStructure F() {<nl>  return null;<nl>}<nl>"
+        "List<IContainer> G() {<nl>"
+        "  return new List<IContainer>();<nl>}<nl>"
+        "void H() {<nl>  F(); G();<nl>}")
+    conf = root / "Content" / "Configuration"
+    (conf / "BlocksConfig.ecf").write_text(
+        "{ +Block Id: 207, Name: Console\n"
+        "  DialogueState: Frontier_THub2_container\n}\n", encoding="utf-8")
+    assert scan_dialogue_vars(root) == []
+    assert scan_dialogue_fonctions_manquantes(root) == []
 
 
 SECTORS_WARP_HOST = """SolarSystems:
@@ -2180,6 +2341,412 @@ def test_legacy_playfield_unknown_root_key_is_error(tmp_path):
     issues = [i for i in _check_hygiene(root) if "racine inconnue" in i.message]
     assert len(issues) == 1 and issues[0].severity == "error"
     assert "Resources" in issues[0].message
+
+
+def test_radial_band_in_kilometers_is_warning(tmp_path):
+    """Vecu 02/12 : `RadialInfo: [0,0,0,0,3,5,...]` ecrit en km est lu en
+    unites par le moteur -> rayon 3-5 m, rejete par la zone de 200 m du POI
+    pose en 0,0,0, repli aleatoire et un `-ERR-` par POI a chaque creation
+    de partie (39 sur Frontier-FR). Le boot du dedie doit tomber a 0."""
+    from core.config_hygiene import scan_radial_band_units
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    pf = root / "Playfields" / "PfSpace"
+    pf.mkdir(parents=True, exist_ok=True)
+    yaml_pf = pf / "space_dynamic.yaml"
+    yaml_pf.write_text(
+        "POIs:\n"
+        "    - Type: BA_Alien\n"
+        "      Name: [BAO_X]\n"
+        "      Position:\n"
+        "        RadialInfo: [0, 0, 0, 0, 3000, 5000, -1, -1, 0, 0, 0]\n",
+        encoding="utf-8")
+    assert scan_radial_band_units(root) == []
+    assert [i for i in _check_hygiene(root) if "RadialInfo" in i.message] == []
+
+    yaml_pf.write_text(
+        "POIs:\n"
+        "    - Type: BA_Alien\n"
+        "      Name: [BAO_X]\n"
+        "      Position:\n"
+        "        RadialInfo: [0, 0, 0, 0, 3, 5, -1, -1, 0, 0, 0]\n",
+        encoding="utf-8")
+    assert [(c[2], c[3]) for c in scan_radial_band_units(root)] == [(3.0, 5.0)]
+    issues = [i for i in _check_hygiene(root) if "RadialInfo" in i.message]
+    assert len(issues) == 1 and issues[0].severity == "warning"
+    assert "3000, 5000" in issues[0].fix
+
+
+def test_pda_reward_above_stack_is_warning(tmp_path):
+    """Vecu 02/12 : `PentaxidCrystal` a une pile de 50, les lots a paliers en
+    donnaient 60/60/120 -> le moteur logue « Malformed item reward
+    specification ... count too high » a chaque chargement du PDA."""
+    from core.config_hygiene import scan_pda_reward_stack
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    conf = root / "Content" / "Configuration"
+    conf.mkdir(parents=True)
+    (conf / "ItemsConfig.ecf").write_text(
+        "{ +Item Id: 199, Name: ComponentsTemplate\n  StackSize: 4000\n}\n"
+        "{ +Item Id: 246, Name: PentaxidCrystal, Ref: ComponentsTemplate\n"
+        "  StackSize: 50\n}\n"
+        "{ +Item Id: 227, Name: NeodymiumIngot, Ref: ComponentsTemplate\n}\n",
+        encoding="utf-8")
+    pda = root / "Extras" / "PDA"
+    pda.mkdir(parents=True)
+    yaml_pda = pda / "PDA.yaml"
+    yaml_pda.write_text(
+        "Chapters:\n"
+        "  - ChapterTitle: X\n"
+        "    Rewards:\n"
+        "      - Item: PentaxidCrystal\n"
+        "        Count: 50\n"
+        "      - Item: NeodymiumIngot\n"
+        "        Count: 40\n", encoding="utf-8")
+    assert scan_pda_reward_stack(root) == []
+    assert [i for i in _check_hygiene(root)
+            if "au-dela de la pile" in i.message] == []
+
+    yaml_pda.write_text(
+        "Chapters:\n"
+        "  - ChapterTitle: X\n"
+        "    Rewards:\n"
+        "      - Item: PentaxidCrystal\n"
+        "        Count: 60\n", encoding="utf-8")
+    assert [(c[2], c[3], c[4]) for c in scan_pda_reward_stack(root)] == [
+        ("PentaxidCrystal", 60, 50)]
+    issues = [i for i in _check_hygiene(root) if "au-dela de la pile" in i.message]
+    assert len(issues) == 1 and issues[0].severity == "warning"
+    assert "60>50" in issues[0].message
+
+
+def test_egroup_member_missing_class_is_error(tmp_path):
+    """Vecu 03/12 : la passe de realisme a recopie de RE2-FR les groupes
+    `PolarisDronePatrol` (Eden_*) et `PirateHoverPatrol` (DroneHover*) dans
+    Frontier-FR. Au chargement de la config le moteur logue « Missing entity
+    class internal id=... in group=... in entity groups » puis leve une
+    exception : le scenario ne demarre pas, avant le choix du playfield."""
+    from core.config_hygiene import scan_egroup_unknown_classes
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    conf = root / "Content" / "Configuration"
+    conf.mkdir(parents=True)
+    (conf / "EClassConfig.ecf").write_text(
+        "{ +Entity Name: TalonGuardian, Ref: X\n  Faction: Talon\n}\n",
+        encoding="utf-8")
+    eg = conf / "EGroupsConfig.ecf"
+    eg.write_text(
+        "{ EGroup Name: TalonGuardianPatrolFew\n"
+        '  TalonGuardian: "1, 2"\n'
+        "  Faction: Talon\n"
+        "}\n"
+        "{ EGroup Name: PolarisDronePatrol\n"
+        '  Eden_PolarisMiningDrone: "1, 2"\n'
+        "}\n", encoding="utf-8")
+    # seuls les membres `Nom: "min, max"` sont des classes : Faction: ignore
+    assert [c[2:] for c in scan_egroup_unknown_classes(root)] == [
+        ("PolarisDronePatrol", "Eden_PolarisMiningDrone")]
+    issues = [i for i in _check_hygiene(root)
+              if "Missing entity class" in i.message]
+    assert len(issues) == 1 and issues[0].severity == "error"
+    assert "PolarisDronePatrol.Eden_PolarisMiningDrone" in issues[0].message
+
+    eg.write_text(
+        "{ EGroup Name: TalonGuardianPatrolFew\n"
+        '  TalonGuardian: "1, 2"\n'
+        "  Faction: Talon\n"
+        "}\n", encoding="utf-8")
+    assert scan_egroup_unknown_classes(root) == []
+    assert [i for i in _check_hygiene(root)
+            if "Missing entity class" in i.message] == []
+
+
+def test_playfield_drone_class_missing_is_warning(tmp_path):
+    """Vecu 03/12 : les passes de conflit ont ecrit 578 classes de drone
+    absentes d'EClassConfig dans Frontier (Eden_*, DroneSpaceZiraxLaser...).
+    Le prelaunch ne verifiait que les `Entities:/Names:` — pas les
+    `DroneBaseSetup` des playfields."""
+    from core.config_hygiene import scan_playfield_spawn_classes
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    conf = root / "Content" / "Configuration"
+    conf.mkdir(parents=True)
+    (conf / "EClassConfig.ecf").write_text(
+        "{ +Entity Name: TalonGuardian, Ref: X\n  Faction: Talon\n}\n",
+        encoding="utf-8")
+    pf = root / "Playfields" / "PfSpace"
+    pf.mkdir(parents=True)
+    yaml_pf = pf / "space_dynamic.yaml"
+    yaml_pf.write_text(
+        "PlayfieldType: Space\n"
+        "DroneBaseSetup:\n"
+        "      - FreeDrones:\n"
+        "          - Name: [TalonGuardian, Eden_SpaceDroneBanditT1]\n"
+        "            Faction: Talon\n"
+        "        SpaceVessels:\n"
+        "          - Name: [OPV_Cyrano]\n"
+        "            Faction: Talon\n"
+        "            StockDescription:\n"
+        "              Name: [TalonGuardian]\n", encoding="utf-8")
+    # SpaceVessels -> prefab, StockDescription -> classe : seuls les noms de
+    # FreeDrones et du stock sont verifies contre EClassConfig
+    assert [c[2] for c in scan_playfield_spawn_classes(root)] == [
+        "Eden_SpaceDroneBanditT1"]
+    issues = [i for i in _check_hygiene(root) if "classe(s) de drone" in i.message]
+    assert len(issues) == 1 and issues[0].severity == "warning"
+    assert "Eden_SpaceDroneBanditT1" in issues[0].message
+
+    yaml_pf.write_text(
+        "PlayfieldType: Space\n"
+        "DroneBaseSetup:\n"
+        "      - FreeDrones:\n"
+        "          - Name: [TalonGuardian]\n"
+        "            Faction: Talon\n", encoding="utf-8")
+    assert scan_playfield_spawn_classes(root) == []
+    assert [i for i in _check_hygiene(root)
+            if "classe(s) de drone" in i.message] == []
+    # liste vide (`- Name: []`) : aucun nom a verifier, pas de plantage
+    yaml_pf.write_text(
+        "PlayfieldType: Space\n"
+        "DroneBaseSetup:\n"
+        "      - FreeDrones:\n"
+        "          - Name: []\n", encoding="utf-8")
+    assert scan_playfield_spawn_classes(root) == []
+
+
+def test_vessel_prefab_missing_is_warning(tmp_path):
+    """Vecu 03/12 : `PlanetVessels`/`SpaceVessels` portent des noms de
+    PREFABS ; ~200 blocs ecrits avec des prefabs RE2 absents de Frontier
+    n'etaient vus par aucun controle (seuls `Prefab:`/`PrefabName:`)."""
+    from core.launch_check import _check_vessel_prefabs
+
+    root = _build_scenario(tmp_path)
+    pf = root / "Playfields" / "PfPlanet"
+    pf.mkdir(parents=True)
+    yaml_pf = pf / "playfield_static.yaml"
+    yaml_pf.write_text(
+        "PlayfieldType: Planet\n"
+        "DroneBaseSetup:\n"
+        "    PlanetVessels:\n"
+        "        - Name: [R2OPV_Missing]\n"
+        "          Faction: Zirax\n"
+        "        - Name: [OPV_Cyrano]\n", encoding="utf-8")
+    issues = _check_vessel_prefabs(root / "Playfields", {"opv_cyrano"},
+                                   "Playfields")
+    assert [i.message for i in issues] == [
+        "prefab de patrouilleur 'R2OPV_Missing' introuvable dans Prefabs/ "
+        "(le vaisseau n'apparaitra pas en jeu)"]
+    assert issues[0].severity == "warning"
+    yaml_pf.write_text(
+        "PlayfieldType: Planet\n"
+        "DroneBaseSetup:\n"
+        "    PlanetVessels:\n"
+        "        - Name: [OPV_Cyrano]\n", encoding="utf-8")
+    assert _check_vessel_prefabs(root / "Playfields", {"opv_cyrano"},
+                                 "Playfields") == []
+    # `SpaceVessels` porte des GROUPES (`OPVFarr`...), pas des prefabs :
+    # jamais signale meme s'il n'existe aucun .epb de ce nom
+    space = root / "Playfields" / "PfOrbit"
+    space.mkdir(parents=True)
+    (space / "space_dynamic.yaml").write_text(
+        "PlayfieldType: Space\nDroneBaseSetup:\n"
+        "        SpaceVessels:\n"
+        "          - Name: [OPVFarr]\n", encoding="utf-8")
+    assert _check_vessel_prefabs(root / "Playfields", {"opv_cyrano"},
+                                 "Playfields") == []
+
+
+def test_conflict_resource_rule_needs_the_conflict_regime(tmp_path):
+    """Vecu 03/12 : sur un scenario vanille (Default Multiplayer), la regle
+    « planete sans gisement ET sans Conflict*Mines » produisait une FAUSSE
+    erreur (18 playfields). Elle ne vaut qu'apres pass_mine_pois."""
+    from core.launch_check import _check_conflict
+
+    root = _build_scenario(tmp_path)
+    conf = root / "Content" / "Configuration"
+    conf.mkdir(parents=True)
+    (conf / "FactionWarfare.ecf").write_text("", encoding="utf-8")
+    (conf / "Factions.ecf").write_text("", encoding="utf-8")
+    pf = root / "Playfields" / "PfPlanet"
+    pf.mkdir(parents=True)
+    (pf / "playfield_static.yaml").write_text(
+        "PlayfieldType: Planet\nRandomResources:\nPOIs:\n", encoding="utf-8")
+    assert [i for i in _check_conflict(root)
+            if "AUCUNE ressource" in i.message] == []
+
+    (root / "Prefabs" / "ConflictStarterMine.epb").write_bytes(b"")
+    issues = [i for i in _check_conflict(root) if "AUCUNE ressource" in i.message]
+    assert len(issues) == 1 and issues[0].severity == "error"
+
+
+def test_faction_force_attack_unknown_target_is_warning(tmp_path):
+    """Vecu 03/12 : `pass_force_attack` ecrivait `Eden_Defender` (faction
+    joueur de RE2) dans Frontier -> « faction with name 'Eden_Defender' not
+    found » au demarrage, relation ignoree."""
+    from core.config_hygiene import scan_factions_force_attack
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    conf = root / "Content" / "Configuration"
+    conf.mkdir(parents=True)
+    factions = conf / "Factions.ecf"
+    factions.write_text(
+        '{ Faction Id: 8, Name: "Alien"\n'
+        '  Unfriendly: true\n'
+        '  ForceAttack: "Eden_Defender"\n'
+        '}\n'
+        '{ Faction Id: 1, Name: "Public"\n'
+        '  ForceAttack: "Alien"\n'
+        '}\n', encoding="utf-8")
+    assert [c[2:] for c in scan_factions_force_attack(root)] == [
+        ("Alien", "Eden_Defender")]
+    issues = [i for i in _check_hygiene(root) if "ForceAttack" in i.message]
+    assert len(issues) == 1 and issues[0].severity == "warning"
+    assert "Alien->Eden_Defender" in issues[0].message
+
+    factions.write_text(
+        '{ Faction Id: 8, Name: "Alien"\n'
+        '  ForceAttack: "Public"\n'
+        '}\n'
+        '{ Faction Id: 1, Name: "Public"\n'
+        '}\n', encoding="utf-8")
+    assert scan_factions_force_attack(root) == []
+    assert [i for i in _check_hygiene(root) if "ForceAttack" in i.message] == []
+
+
+def test_duplicate_template_output_is_error(tmp_path):
+    """Vecu 03/12 : deux templates pour le meme objet sur une station commune
+    font lever `ActivatorSettings.BatchBuildDevice` (« same key ») a chaque
+    creation de tile entity (capsule de depart)."""
+    from core.config_hygiene import scan_template_duplicate_outputs
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    conf = root / "Content" / "Configuration"
+    conf.mkdir(parents=True)
+    tpl = conf / "Templates.ecf"
+    tpl.write_text(
+        "{ +Template Name: FuelTankX\n"
+        "  CraftTime: 10\n"
+        '  Target: "SurvC,AdvC"\n'
+        "  { Child Inputs\n    Iron: 1\n  }\n"
+        "}\n"
+        "{ Template Name: FuelTankX\n"
+        "  CraftTime: 10\n"
+        '  Target: "AdvC"\n'
+        "  { Child Inputs\n    Iron: 2\n  }\n"
+        "}\n", encoding="utf-8")
+    assert [(c[2], c[3]) for c in scan_template_duplicate_outputs(root)] == [
+        ("FuelTankX", ("AdvC",))]
+    issues = [i for i in _check_hygiene(root)
+              if "template(s) en double" in i.message]
+    assert len(issues) == 1 and issues[0].severity == "error"
+    assert "FuelTankX" in issues[0].message
+
+    # stations DISJOINTES : variantes legitimes, aucun signalement
+    tpl.write_text(
+        "{ +Template Name: FuelTankX\n"
+        "  CraftTime: 10\n"
+        '  Target: "SurvC"\n'
+        "  { Child Inputs\n    Iron: 1\n  }\n"
+        "}\n"
+        "{ Template Name: FuelTankX\n"
+        "  CraftTime: 10\n"
+        '  Target: "AdvC"\n'
+        "  { Child Inputs\n    Iron: 2\n  }\n"
+        "}\n", encoding="utf-8")
+    assert scan_template_duplicate_outputs(root) == []
+    assert [i for i in _check_hygiene(root)
+            if "template(s) en double" in i.message] == []
+
+
+def test_ai_config_keys_validated(tmp_path):
+    """Vecu 03/12 (releve moteur) : un `AITask` inconnu leve « AI class not
+    found! », un trou coupe les taches suivantes, `AttackableTypes` n'accepte
+    que 9 tokens, `Mission` que 3 valeurs — tout le reste est ignore en
+    silence."""
+    from core.config_hygiene import scan_ai_config
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    conf = root / "Content" / "Configuration"
+    conf.mkdir(parents=True)
+    (conf / "EClassConfig.ecf").write_text(
+        "{ +Entity Name: TestNpc\n"
+        "  AITask-1: ApproachAttack\n"
+        "  AITask-3: NotATask\n"
+        "  AITarget-1: NotATarget\n"
+        "  MovementController: Fly\n"
+        "  IsHunting: 100\n"
+        "  { Child TargetSensor\n"
+        '    AttackableTypes: "Player,Civilian,Trader"\n'
+        "  }\n"
+        "  { Child MainBehavior\n"
+        "    BehaviorName: Behaviors/HiLevelTrees/MainAnimal\n"
+        "  }\n"
+        "}\n", encoding="utf-8")
+    (conf / "BAIConfig.ecf").write_text(
+        "{ Element Name: BehaviorPoolPreload\n"
+        '  Name: "Behaviors/Other"\n'
+        "  Count: 5\n"
+        "}\n", encoding="utf-8")
+    pf = root / "Playfields" / "PfLegacy"
+    pf.mkdir(parents=True)
+    (pf / "space_dynamic.yaml").write_text(
+        "PlayfieldType: Space\n"
+        "DroneBaseSetup:\n"
+        "        SpaceVessels:\n"
+        "          - Name: [OPV_Cyrano]\n"
+        "            Mission: PlanetPatrol\n", encoding="utf-8")
+
+    genres = {g for g, *_r in scan_ai_config(root)}
+    assert {"ai_task_unknown", "ai_task_gap", "ai_target_unknown",
+            "ai_movement", "ai_attackable", "ai_mission",
+            "ai_behavior_pool", "ai_hint_level"} <= genres, genres
+    # pool sur un arbre inexistant (vecu 04/12 : Activities/AnimalMeleeAttack)
+    connus = {"Behaviors/HiLevelTrees/MainAnimal"}
+    genres = {g for g, *_r in scan_ai_config(root, behavior_names=connus)}
+    assert "ai_behavior_unknown" in genres, genres
+    assert [d for g, _f, _l, d in scan_ai_config(root, behavior_names=connus)
+            if g == "ai_behavior_unknown"] == ["Behaviors/Other"]
+    issues = [i for i in _check_hygiene(root)
+              if i.check == "hygiene" and (
+                  "AITask" in i.message or "AITarget" in i.message
+                  or "AttackableTypes" in i.message or "BAIConfig" in i.message
+                  or "MovementController" in i.message
+                  or "Mission inconnue" in i.message
+                  or "hors Hints" in i.message)]
+    erreurs = [i for i in issues if i.severity == "error"]
+    assert len(erreurs) == 2                 # AITask + AITarget inconnus
+    assert all(i.fix for i in issues)
+
+
+def test_poi_group_blueprint_needs_a_named_prefab(tmp_path):
+    """Vecu 03/12 : `BA_EmptyPlane.epb` existe mais son en-tete `Name` est
+    vide — le moteur logue « Blueprint with filename ... not found » et
+    ignore le groupe."""
+    from core.config_hygiene import scan_poi_group_blueprints
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    (root / "Prefabs" / "_PoiGroupsConfig.yaml").write_text(
+        "PoiGroups:\n"
+        "    - GroupName: G1\n"
+        "      Filters:\n"
+        "          BlueprintFileNames: [ Missing ]\n"
+        "    - GroupName: G2\n"
+        "      Filters:\n"
+        "          BlueprintFileNames: [ Junk ]\n", encoding="utf-8")
+    (root / "Prefabs" / "Junk.epb").write_bytes(b"not an epb")
+    assert [(c[2], c[3]) for c in scan_poi_group_blueprints(root)] == [
+        ("G1", "Missing"), ("G2", "Junk")]
+    issues = [i for i in _check_hygiene(root)
+              if "blueprint(s) de groupe" in i.message]
+    assert len(issues) == 1 and issues[0].severity == "error"
 
 
 def test_pda_dialogue_missing_is_an_error(tmp_path):

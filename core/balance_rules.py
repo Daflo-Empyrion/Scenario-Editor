@@ -24,6 +24,7 @@ x120 %...) multiplie la valeur ACTUELLE de chaque bloc et preserve ainsi
 les ratios internes, contrairement au plafond — et applique les
 propositions cochees EN RE-SERIALISANT les fichiers du scenario (jamais
 ceux de la vanille)."""
+import re
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,7 +34,64 @@ from core.ecf.model import EcfBlock, EcfDocument, normalized_kind
 from core.ecf.parser import parse_ecf_file
 from core.fsutil import atomic_write_text
 
-POLICIES = ("conserve", "vanille", "plafond", "pourcentage")
+# `plancher` et `fixer` repondent au cas "amener TOUTES les valeurs a N"
+# (ex. StackSize 50 000) : plafond ne peut que baisser, il ne faisait rien
+# quand toutes les valeurs etaient deja sous le seuil (vecu 05/12).
+# Familles d'items/blocs, memes noms que la console d'atelier (CATS) : elles
+# servent a donner une VALEUR DIFFERENTE par famille sur une regle. `*` = tout.
+FAMILLES = ("Minerais", "Lingots", "Composants", "Plantes", "Nourriture",
+            "Medical", "ArmesJoueur", "Munitions", "Deco", "ArmesCV",
+            "Devices", "Blocs", "Farming", "Marchandises", "Divers")
+TOUT = "*"
+
+_REF_FAMILLE = {
+    "OreTemplate": "Minerais", "ComponentsTemplate": "Composants",
+    "FoodTemplate": "Nourriture", "MeleeTemplate": "ArmesJoueur",
+    "ArmorBoostTemplate": "Medical", "SuitPropsTemplate": "Medical",
+    "TradingGoodsTemplate": "Marchandises", "ReportsTemplate": "Divers",
+    "KeysTemplate": "Divers",
+}
+_FAM_SUFFIXES = (
+    (r"(Bullet|Shells|Ammo|Cartridge|Rocket|Missile|Torpedo|Bolt|Grenade)",
+     "Munitions"),
+    (r"(Ore|Resource)$", "Minerais"),
+    (r"(Ingot|Bar|Powder|Crystal|Ounce|Rods|Planks|Fibre|Cement)$", "Lingots"),
+    (r"(Seed|Plant|Fruit|Grain|Spice|Herb|Mushroom)", "Plantes"),
+)
+_FAM_CLASSES = (
+    (("Turret", "Weapon"), "ArmesCV"),
+    (("PlantGrowing", "CropsGrown"), "Farming"),
+    (("Deco",), "Deco"),
+)
+
+
+def famille(nom: str, ref: str = "", cls: str = "", items: bool = False) -> str:
+    """Famille d'un item/bloc. Heuristique calquee sur la console d'atelier :
+    `Ref` d'abord, puis suffixes du nom, puis `Class` du bloc.
+
+    shortcut: classification par nom/classe, pas par catalogue complet — un
+    item exotique tombe en « Divers », ce qui reste sans danger (il suit alors
+    la valeur « Tout »). Passer a `console_apps._catalogue` si un tri exact
+    devient necessaire."""
+    ref = (ref or "").strip()
+    if ref in _REF_FAMILLE:
+        return _REF_FAMILLE[ref]
+    # un BLOC se classe par sa Class avant son nom (« PlantGrowing » avant
+    # « Plant ») ; un item n'en a pas et se classe par son nom.
+    cls = (cls or "").strip()
+    if cls:
+        for prefixes, fam in _FAM_CLASSES:
+            if any(cls.startswith(p) for p in prefixes):
+                return fam
+        return "Devices"
+    for motif, fam in _FAM_SUFFIXES:
+        if re.search(motif, nom):
+            return fam
+    return "Divers" if items else "Blocs"
+
+
+POLICIES = ("conserve", "vanille", "plafond", "plancher", "fixer",
+            "pourcentage")
 
 
 @dataclass(frozen=True)
@@ -160,6 +218,9 @@ class BalanceConfig:
         default_factory=lambda: {r: None for r in RULES})
     pourcentages: Dict[str, float] = field(
         default_factory=lambda: {r: 100.0 for r in RULES})
+    # valeurs PAR FAMILLE : regle -> {famille ou TOUT -> valeur}. Une entree
+    # prioritaire sur `plafonds[regle]` ; famille absente = la valeur TOUT.
+    cibles: Dict[str, Dict[str, float]] = field(default_factory=dict)
 
     @classmethod
     def preset_vanille(cls) -> "BalanceConfig":
@@ -234,6 +295,21 @@ def _same(a: str, b: str) -> bool:
     return a == b
 
 
+def _cible(config: BalanceConfig, rule: str, bd: "BlockDef") -> Optional[float]:
+    """Valeur de reference pour la regle : famille du bloc d'abord, puis
+    `TOUT`, puis la valeur globale de la ligne (spin du dialogue)."""
+    table = config.cibles.get(rule) or {}
+    if not table:
+        return config.plafonds.get(rule)
+    fam = famille(bd.name,
+                  ref=str(bd.node.get_property("Ref") or ""),
+                  cls=str(bd.node.get_property("Class") or ""),
+                  items=bd.path.name == "ItemsConfig.ecf")
+    if fam in table:
+        return table[fam]
+    return table.get(TOUT, config.plafonds.get(rule))
+
+
 def propose_changes(inv: Inventory, config: BalanceConfig) -> List[Proposal]:
     """Construit les propositions : uniquement sur les definitions
     scenario FINALES (jamais la vanille), uniquement si la ligne de
@@ -264,10 +340,19 @@ def propose_changes(inv: Inventory, config: BalanceConfig) -> List[Proposal]:
                     if van_val is not None and not _same(old, van_val):
                         new = van_val
                 elif policy == "plafond":
-                    plafond = config.plafonds.get(rule)
+                    plafond = _cible(config, rule, bd)
                     v = _num(old)
                     if plafond is not None and v is not None and v > plafond:
                         new = _fmt_num(plafond)
+                elif policy == "plancher":
+                    seuil = _cible(config, rule, bd)
+                    v = _num(old)
+                    if seuil is not None and v is not None and v < seuil:
+                        new = _fmt_num(seuil)
+                elif policy == "fixer":
+                    cible = _cible(config, rule, bd)
+                    if cible is not None and not _same(old, _fmt_num(cible)):
+                        new = _fmt_num(cible)
                 elif policy == "pourcentage":
                     pct = config.pourcentages.get(rule, 100.0)
                     v = _num(old)

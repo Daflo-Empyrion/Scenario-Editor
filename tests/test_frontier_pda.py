@@ -240,10 +240,14 @@ def test_le_reste_du_fichier_est_intact(monkeypatch, scenario):
     assert texte.startswith(PDA_YAML.rstrip("\n"))
     # Chaque chapitre doit avoir une tache ET une action (garde-fou A2/PDA).
     assert texte.count("- ChapterTitle:") == 9 + len(fp.contrats_paliers()) + len(fp.contrats_reputation())
+    # les contrats de reparation ont DEUX taches depuis le 05/12 : charger
+    # 1 000 lingots, puis livrer sur le monde d'accueil (arrivee)
+    taches_rep = sum(2 if c.get("arrivee") else 1
+                     for c in fp.contrats_reputation())
     assert texte.count("- TaskTitle:") == (1 + len(fp.TACHES) + len(fp.DATALOGS)
                                           + 1 + len(fp.CONTRATS)
                                           + len(fp.contrats_paliers())
-                                          + len(fp.contrats_reputation()))
+                                          + taches_rep)
     assert "Check: NearPoi" in texte
     # les checks de proximite DOIVENT porter leur rayon, sinon rien ne se
     # valide quand le joueur arrive (vecu 26/11 en jeu)
@@ -379,7 +383,11 @@ def test_contrats_uch_activation_manuelle(monkeypatch, scenario):
         assert "RewardedChapters" not in bloc, cle
         assert "ActivateChapterOnCompletion" not in bloc, cle
         assert "    Group: pda_Frontier_GroupeContrats\n" in bloc
-        assert "      Delay: 45\n" in bloc
+        # delai par contrat (reequilibrage 05/12 : 45 pour chasse et
+        # nettoyage, 120/180/240 pour livraison, defense et expedition)
+        delai = next(c.get("delay", 45) for c in fp.CONTRATS
+                     if c["key"] == cle) if cle != fp.CONTRAT_CHASSE_KEY else 45
+        assert ("      Delay: " + str(delai) + chr(10)) in bloc
 
 
 def test_paliers_paient_plus_que_le_contrat_de_base(monkeypatch, scenario):
@@ -486,7 +494,11 @@ def test_contrats_uch_activation_manuelle(monkeypatch, scenario):
         assert "RewardedChapters" not in bloc, cle
         assert "ActivateChapterOnCompletion" not in bloc, cle
         assert "    Group: pda_Frontier_GroupeContrats\n" in bloc
-        assert "      Delay: 45\n" in bloc
+        # delai par contrat (reequilibrage 05/12 : 45 pour chasse et
+        # nettoyage, 120/180/240 pour livraison, defense et expedition)
+        delai = next(c.get("delay", 45) for c in fp.CONTRATS
+                     if c["key"] == cle) if cle != fp.CONTRAT_CHASSE_KEY else 45
+        assert ("      Delay: " + str(delai) + chr(10)) in bloc
 
 
 def test_journal_active_a_la_descente_du_pod(monkeypatch, scenario):

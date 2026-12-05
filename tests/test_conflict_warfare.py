@@ -1,4 +1,5 @@
 """Tests de la pass de conflit de factions (core/conflict_warfare.py)."""
+import re
 import tempfile
 
 from core.conflict_warfare import _POOL_PREFABS, pass_faction_conflict
@@ -70,9 +71,9 @@ def _make_scenario(tmp_path, content=MINIMAL):
 def test_conflict_apply_full(tmp_path):
     sc = _make_scenario(tmp_path)
     rep = pass_faction_conflict(sc, apply=True)
-    # 21 pools + 12 POIs (10 entrées + 2 natives réécrites) + 5 vaisseaux
-    # + 6 spawns + 1 DroneBaseSetup — roster de 8 factions (rotation)
-    assert rep["edits"] == 43, rep   # 4 zones de patrouille
+    # 21 pools + 12 POIs (10 entrées + 2 natives réécrites) + 8 vaisseaux
+    # + 6 spawns + 1 DroneBaseSetup — roster de 8 factions (4 bleues/vertes)
+    assert rep["edits"] == 45, rep
     assert rep["files"] == 2
     pf = (sc / "Playfields" / "Starter_Dread" / "playfield_static.yaml").read_text("utf-8")
     pg = (sc / "Prefabs" / "_PoiGroupsConfig.yaml").read_text("utf-8")
@@ -83,20 +84,26 @@ def test_conflict_apply_full(tmp_path):
     # groupe natif quand le playfield le déclare, pool sinon
     assert "- GroupName: R2XenuMain" in pf          # Zirax : natif déclaré
     assert "- GroupName: R2PirateMain" in pf        # Pirates : natif déclaré
-    assert "- GroupName: ConflictWarlordBases" in pf   # roster : Talon, pas de natif ici
-    assert "- GroupName: ConflictUCHBases" in pf  # roster
+    # 02/12 : les 4 factions bleues/vertes sont garanties dans le roster
+    from core.conflict_warfare import _entry_groups
+    roster = [f for _, f, _ in _entry_groups(pf, "Starter_Dread")]
+    for f in ("Talon", "Polaris", "UCH", "Trader"):
+        assert f in roster, roster
+    assert "- GroupName: ConflictTalonBases" in pf
     assert pf.index("- GroupName: R2XenuMain") < pf.index("    FixedPlayerStart:")
     assert "SpawnPOIAvoidDistance: 1500" in pf  # hostiles loin du START
     assert "SpawnPOIAvoidDistance: 900" in pf  # alliés plus proches
     assert "IsImportant: True" in pf          # planete saturee (Akua)
-    assert "FactionTerritory" not in pf       # casse les POI natifs (Talon)
+    # 02/12 : [All] contourne le filtre galactique (conflit etendu aux
+    # territoires de faction) ; les homeworlds sont exclus de la passe.
+    assert "FactionTerritory: [All]" in pf
     # vaisseaux IA, ancrés sur le groupe retenu pour leur faction
-    assert "- Name: ROPV_WarlordPhoenix" in pf
-    assert "- Name: ROPV_WarlordPhoenix" in pf
+    assert "- Name: OPVs_TalonarModScoutPlayer" in pf   # Talon (bleu, garanti)
     assert "CV_UCH001Hyperion" not in pf
     assert "POINameAsPositionRef: [R2XenuMain]" in pf        # Zirax : natif
-    assert "POINameAsPositionRef: [ConflictWarlordBases]" in pf   # Talon : pool
-    assert "Faction: UCH" in pf   # faction du roster (rotation)
+    assert "POINameAsPositionRef: [ConflictTalonBases]" in pf   # Talon : pool
+    assert any(f"Faction: {f}" in pf
+               for f in ("Talon", "Polaris", "UCH", "Trader"))
     assert "DronesMinMax: [ 0, 0 ]" not in pf
     assert "ExistingGroup" in pg
     rep2 = pass_faction_conflict(sc, apply=True)
@@ -109,10 +116,13 @@ def test_conflict_incremental_on_real_like_file(tmp_path):
     # + 7 spawns restent à ajouter (idempotence par élément)
     sc = _make_scenario(tmp_path, ZIRAX_ONLY)
     rep = pass_faction_conflict(sc, apply=True)
-    assert rep["edits"] == 42, rep   # 4 zones de patrouille (hors centre)
+    # 4 zones de patrouille (hors centre) + retrait/ajout du patrouilleur
+    # Zirax RE2 (R2PV_ -> OPV_, prefab absent de Frontier)
+    assert rep["edits"] == 46, rep
     pf = (sc / "Playfields" / "Starter_Dread" / "playfield_static.yaml").read_text("utf-8")
-    assert pf.count("- Name: R2PV_ZiraxCutter01") == 1
-    assert "- Name: ROPV_WarlordPhoenix" in pf
+    assert pf.count("- Name: OPV_ZiraxCorvette3C") == 1
+    assert "R2PV_ZiraxCutter01" not in pf
+    assert "- Name: OPV_WarlordPhoenix" in pf
 
 
 def test_spawn_drops_named_entries():
@@ -143,7 +153,7 @@ def test_conflict_repairs_stale_entries(tmp_path):
     # entrée préexistante sans IsImportant -> remplacée (auto-réparation)
     sc = _make_scenario(tmp_path)
     rep1 = pass_faction_conflict(sc, apply=True)
-    assert rep1["edits"] == 43
+    assert rep1["edits"] == 45
     pf_path = sc / "Playfields" / "Starter_Dread" / "playfield_static.yaml"
     txt = pf_path.read_text("utf-8")
     # simule une entrée périmée (CountMinMax modifié) : réécrit l'entrée Zirax
@@ -162,7 +172,9 @@ def test_conflict_repairs_stale_entries(tmp_path):
         r"(?ms)^ {8}- GroupName: R2XenuMain\n(?: {10,}[^\n]*\n)+", stale, txt)
     pf_path.write_text(txt2, encoding="utf-8", newline="")
     rep2 = pass_faction_conflict(sc, apply=True)
-    assert rep2["edits"] == 2, rep2  # 1 retrait + 1 réinsertion
+    # toute reparation reecrit le bloc ENTIER (9 retraits + 9 insertions) :
+    # inserer seulement l'entree variable separait R2DroneBase des bases.
+    assert rep2["edits"] == 18, rep2
     txt3 = pf_path.read_text("utf-8")
     assert txt3.count("- GroupName: R2XenuMain") == 1
     assert "CountMinMax: [ 2, 2 ]" not in txt3.split("DroneBaseSetup")[0]
@@ -217,7 +229,7 @@ def test_conflict_skip_when_no_drone_spawning(tmp_path):
     sc = _make_scenario(tmp_path, MINIMAL.rsplit("DroneSpawning", 1)[0])
     rep = pass_faction_conflict(sc, apply=True)
     # patrouilleurs ajoutés MÊME sans section DroneSpawning.
-    assert rep["edits"] == 38
+    assert rep["edits"] == 40
 
 
 def test_multi_declarations_are_preserved(tmp_path):
@@ -334,7 +346,7 @@ def test_drone_setup_created_without_truncating_spawnzones(tmp_path):
     assert "DroneBaseSetup:" in pf
     assert "SpawnZones:" in pf and "CreatureSpawning:" in pf
     assert "    PlanetVessels:" in pf            # patrouilleurs sans DroneSpawning
-    assert "- Name: ROPV_WarlordPhoenix" in pf
+    assert "- Name: OPV_WarlordPhoenix" in pf
 
 
 def test_missing_pool_prefab_is_reported(tmp_path):
@@ -409,6 +421,39 @@ def test_indent_3_style_is_detected(tmp_path):
     # le groupe natif déclaré reste utilisé (Ghyst), les autres en pool
     assert "\n   -  GroupName: R2GhystMain" in pf
     assert pf.index("   -  GroupName: ConflictZiraxBases") < pf.index(chr(10) + "DroneBaseSetup:")
+    assert pass_faction_conflict(sc, apply=True)["edits"] == 0   # idempotent
+
+
+def test_conflict_entries_follow_start_cluster(tmp_path):
+    """Vecu 02/12 (Contact Point Alpha) : les bases de faction en FIN de
+    liste echouent au placement (« Placing FAILED after 2001 max
+    iterations ») quand le remplissage a deja pris les emplacements. Elles
+    doivent suivre le cluster de depart (les entrees qui referencent START),
+    jamais le preceder (NPE du RandomPlacer)."""
+    content = (
+        "PlayfieldType: Planet\n"
+        "POIs:\n"
+        "    Random:\n"
+        "        - GroupName: SignalMarker01\n"
+        "          SpawnPOINear: [START]\n"
+        "        - GroupName: JunkT1\n"
+        "          SpawnPOINear: [START]\n"
+        "        - GroupName: R2XenuMain\n"
+        "          Faction: Zirax\n"
+        "    FixedPlayerStart:\n"
+        "        - Mode: Survival\n"
+        "DroneBaseSetup: \n"
+        "    Random:\n"
+        "        - GroupName: DroneBaseSetup\n"
+        "DroneSpawning:    \n"
+        "    Random:\n"
+        "        - DronesMinMax: [ 0, 0 ]\n")
+    sc = _make_scenario(tmp_path, content)
+    pass_faction_conflict(sc, apply=True)
+    pf = (sc / "Playfields" / "Starter_Dread" / "playfield_static.yaml").read_text("utf-8")
+    debut = pf.index("- GroupName: R2DroneBase")
+    assert pf.index("- GroupName: JunkT1") < debut < pf.index("- GroupName: R2XenuMain")
+    assert re.search(r"GroupName: Conflict\w+Bases\n\s+Faction: \w+\n\s+Territory: False", pf)
     assert pass_faction_conflict(sc, apply=True)["edits"] == 0   # idempotent
 
 
@@ -500,6 +545,69 @@ def test_space_units_added_once_per_faction():
         assert ("Faction: " + faction) in t2
     assert "AIManPatrolFactions" in t2
     assert _ensure_space_units(t2, roster)[1] == 0   # idempotent
+
+
+def test_space_units_only_write_classes_of_the_scenario():
+    """Vecu 03/12 : les classes de drone de RE2-FR (Eden_*, DroneSpaceZirax
+    Laser/Plasma...) n'existent pas dans Frontier-FR -> 494 references
+    mortes. La passe ne garde que les classes presentes dans le scenario."""
+    from core.conflict_warfare import _ensure_space_units
+    texte = ("PlayfieldType: Space\n"
+             "DroneBaseSetup:\n"
+             "      - FreeDrones:\n"
+             "        SpaceVessels:\n")
+    roster = (("Zirax", (), True), ("Talon", (), True))
+    classes = {"DroneSpaceZiraxRocket", "DroneSpacePolarisLaser"}
+    t, n = _ensure_space_units(texte, roster, classes)
+    assert n == 4                      # 2 factions x (drones + vaisseau)
+    assert "DroneSpaceZiraxRocket" in t
+    assert "DroneSpacePolarisLaser" in t      # Talon -> repli bleu
+    assert "Eden_SpaceDroneBanditT1" not in t
+    # aucune classe disponible : rien n'est ecrit
+    t2, n2 = _ensure_space_units(texte, roster, set())
+    assert n2 == 0 and "Name: [" not in t2
+    # un bloc marque d'une classe morte est retire
+    t3 = texte.replace(
+        "      - FreeDrones:\n",
+        "      - FreeDrones:\n"
+        "          - Name: [Eden_SpaceDroneBanditT1]\n"
+        "            Faction: Zirax\n"
+        "            # conflict:auto\n")
+    t3, n3 = _ensure_space_units(t3, (("Zirax", (), True),), set())
+    assert n3 == 1 and "Eden_SpaceDroneBanditT1" not in t3
+
+
+def test_npc_alias_requires_its_ref_class():
+    """Un alias `Ref: Mechanoid` sur un scenario sans `Mechanoid` serait
+    aussi injouable que le nom d'origine : il n'est pas ajoute."""
+    from core.conflict_warfare import _ensure_npc_aliases
+    assert _ensure_npc_aliases("{ Entity Name: Other\n}\n")[1] == 0
+    txt, n = _ensure_npc_aliases("{ Entity Name: Mechanoid\n}\n")
+    assert n == 3 and "Ref: Mechanoid" in txt
+
+
+def test_space_vessels_mission_variety_and_pirate_circle():
+    """Leves moteur 03/12 : `Mission` n'accepte que 3 valeurs ; TheLegacy =
+    epave Immobile rare, Pirates = AttackCVCircleAround (propriete)."""
+    from core.conflict_warfare import _space_vessel_block
+    leg = _space_vessel_block("TheLegacy", "TheLegacy",
+                              {"DroneSpaceLegacyAntiProton"})
+    assert "Mission: Immobile" in leg and "Probability: 0.25" in leg
+    assert "Name: Immobile" in leg
+    pir = _space_vessel_block("Pirates", "Pirates",
+                              {"DroneSpacePiratesEMP"})
+    assert "Mission: SpacePatrol" in pir
+    assert "Key: AttackCVCircleAround" in pir and "Value: 200" in pir
+
+
+def test_planet_vessel_pause_on_start():
+    """`PauseTimeOnStart` (vanille) : arrivee differee des embuscades."""
+    from core.conflict_warfare import _vessel_items
+    bloc = chr(10).join(_vessel_items((("ConflictWarlordBases", "Warlord",
+                                        True),)))
+    assert "PauseTimeOnStart: 60" in bloc
+    bloc = chr(10).join(_vessel_items((("ConflictZiraxBases", "Zirax", True),)))
+    assert "PauseTimeOnStart" not in bloc
 
 
 def test_space_playfields_discovery(tmp_path):
@@ -651,6 +759,8 @@ def test_abandoned_site_faction_is_exempt_from_npc_war(tmp_path):
            "}\n"
            '{ Faction Id: 4, Name: "Pirates"\n'
            "  Unfriendly: true\n"
+           "}\n"
+           '{ Faction Id: 99, Name: "Eden_Defender"\n'   # faction joueur (RE2)
            "}\n")
     sc = _factions_scenario(tmp_path, txt)
     assert pass_force_attack(sc, apply=True)["edits"]
@@ -659,6 +769,30 @@ def test_abandoned_site_faction_is_exempt_from_npc_war(tmp_path):
     assert "Alien" not in zirax                  # plus jamais citee
     alien = out.split('Name: "Alien"')[1].split("}")[0]
     assert 'ForceAttack: "Eden_Defender"' in alien   # une seule cible : le joueur
+    assert pass_force_attack(sc, apply=True)["edits"] == 0        # idempotent
+
+
+def test_exempt_faction_without_player_faction_drops_force_attack(tmp_path):
+    """Un scenario sans faction joueur declaree (Frontier) ne doit PAS citer
+    `Eden_Defender` : le jeu logue « faction with name ... not found » au
+    demarrage (vecu 03/12). L'hostilite joueur passe par `Unfriendly`."""
+    from core.conflict_warfare import pass_force_attack
+    txt = ('{ Faction Id: 2, Name: "Zirax"\n'
+           '  ForceAttack: "Pirates"\n'
+           "}\n"
+           '{ Faction Id: 8, Name: "Alien"\n'
+           "  Unfriendly: true\n"
+           '  ForceAttack: "Zirax,Pirates"\n'
+           "}\n"
+           '{ Faction Id: 4, Name: "Pirates"\n'
+           "}\n")
+    sc = _factions_scenario(tmp_path, txt)
+    rep = pass_force_attack(sc, apply=True)
+    assert rep["edits"] == 2        # Alien : ligne retiree ; Pirates : ajout
+    out = (sc / "Content" / "Configuration" / "Factions.ecf").read_text("utf-8")
+    assert "Eden_Defender" not in out
+    alien = out.split('Name: "Alien"')[1].split("}")[0]
+    assert "ForceAttack" not in alien            # ligne retiree
     assert pass_force_attack(sc, apply=True)["edits"] == 0        # idempotent
 
 
@@ -719,7 +853,8 @@ def test_space_defense_units_created():
     deux factions sur le meme vaisseau = ArgumentException au chargement."""
     from core.conflict_warfare import _ensure_sd_units
     t2, n, noms = _ensure_sd_units(FW_MIN, ["Zirax", "UCH"])
-    assert n == 2 and noms == ["Zirax=R2PV_ZiraxCutter01", "UCH=OPV_UCHDestroyer"], noms
+    assert n == 2 and noms == ["Zirax=OPV_ZiraxCorvette3C",
+                               "UCH=OPV_UCHDestroyer"], noms
     assert t2.count("Category: BaseDefenseOrbitVessel") == 2
     assert 'IsInGroups: "UCHSpaceDefense"' in t2
     assert "# conflict:auto" in t2
@@ -894,7 +1029,8 @@ def test_mine_poi_carries_the_ore(tmp_path):
     assert "Faction: Alien" in starter and "DroneProb: 0.0" in starter
     assert "SpawnPOINearRange: [ 1200, 1500 ]" in starter and "Value: 60" in starter
     assert "DroneProb: 0.6" in bloc and "DroneProb: 0.4" in bloc
-    assert "NeodymiumResource" in bloc and "Value: 90" in bloc
+    # politique 03/12 : mines a 72 h (4 320), plus de 90/180 min
+    assert "NeodymiumResource" in bloc and "Value: 4320" in bloc
 
 
 def test_starter_mine_is_anchored_on_the_start_pod():

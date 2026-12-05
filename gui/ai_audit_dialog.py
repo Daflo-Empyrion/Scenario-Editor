@@ -135,6 +135,10 @@ class AiAuditDialog(QDialog):
         for r in reports:
             if r["edits"] or r["files"]:
                 lines.append(f"  {r['pass']}: {r['edits']} ({r['files']} fichiers)")
+            elif r["details"]:
+                # une passe qui n'ecrit rien doit dire POURQUOI (classe ou
+                # prefab absent du scenario : gardes du 03/12)
+                lines.append(f"  {r['pass']}: 0 — " + "; ".join(r["details"]))
         lines.append(t("aiaudit.log_total", n=total))
         self._log("\n".join(lines))
 

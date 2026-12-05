@@ -270,3 +270,60 @@ def test_dialog_analyze_and_apply(qapp, ecf_trees, monkeypatch):
     assert dlg.btn_apply.isEnabled() is False
     path = scen / "BlocksConfig.ecf"
     assert "MaxCount: 6" in path.read_text(encoding="utf-8")
+
+
+def test_propose_plancher_et_fixer(ecf_trees):
+    """Vecu 05/12 : « Plafonner à 50 000 » ne changeait rien car plafond ne
+    peut que BAISSER (toutes les valeurs etaient deja dessous). `plancher`
+    remonte les valeurs sous le seuil, `fixer` impose la valeur a tous."""
+    van, scen = ecf_trees
+    inv = load_inventory([van], [scen])
+    cfg = BalanceConfig(
+        policies={"MaxCount": "plancher", "CPUIn": "fixer"},
+        plafonds={"MaxCount": 40, "CPUIn": 1000})
+    got = {(p.block, p.prop): p.new for p in propose_changes(inv, cfg)}
+    # MaxCount 32 -> 40 (remonte), les autres deja >= 40 restent
+    assert got[("TurretX", "MaxCount")] == "40"
+    # fixer impose 1000 partout ou CPUIn existe
+    assert got[("TurretX", "CPUIn")] == "1000"
+    assert ("MissionContainer", "CPUIn") not in got   # liste blanche CPU
+
+
+def test_famille_classement():
+    """Familles pour les valeurs par famille (memes noms que la console)."""
+    from core.balance_rules import famille
+    assert famille("IronOre", ref="OreTemplate") == "Minerais"
+    assert famille("IronIngot") == "Lingots"
+    assert famille("FoodPack", ref="FoodTemplate") == "Nourriture"
+    assert famille("Medikit", ref="ArmorBoostTemplate") == "Medical"
+    assert famille("SteelPlate", ref="ComponentsTemplate") == "Composants"
+    assert famille("12.7mmBullet") == "Munitions"
+    assert famille("TurretX", cls="TurretManual") == "ArmesCV"
+    assert famille("PlantPot", cls="PlantGrowing") == "Farming"
+    assert famille("Container", cls="Container") == "Devices"
+    assert famille("SomeBlock") == "Blocs"
+    assert famille("Thing", items=True) == "Divers"
+
+
+def test_cibles_par_famille(ecf_trees):
+    """Une valeur par famille : la famille du bloc l'emporte, sinon TOUT."""
+    from core.balance_rules import TOUT, famille
+    van, scen = ecf_trees
+    inv = load_inventory([van], [scen])
+    # la famille reelle d'un bloc de la fixture, lue comme le fait le code
+    sf = inv.scenario_files[0]
+    bd = sf.defs["TurretX"]
+    fam = famille(bd.name, ref=str(bd.node.get_property("Ref") or ""),
+                  cls=str(bd.node.get_property("Class") or ""),
+                  items=bd.path.name == "ItemsConfig.ecf")
+    cfg = BalanceConfig(
+        policies={"MaxCount": "plafond"},
+        plafonds={"MaxCount": 32},
+        cibles={"MaxCount": {TOUT: 10, fam: 5}})
+    got = {(p.block, p.prop): p.new for p in propose_changes(inv, cfg)}
+    assert got[("TurretX", "MaxCount")] == "5"      # famille prioritaire
+    # une autre regle sans table retombe sur plafonds
+    cfg2 = BalanceConfig(policies={"MaxCount": "plafond"},
+                         plafonds={"MaxCount": 10})
+    got2 = {(p.block, p.prop): p.new for p in propose_changes(inv, cfg2)}
+    assert got2[("TurretX", "MaxCount")] == "10"

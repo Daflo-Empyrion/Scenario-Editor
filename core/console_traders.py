@@ -39,6 +39,15 @@ except ImportError:      # package autonome (dist/console_commerce)
     from fsutil import atomic_write_text
 
 MARKER = '# ===== Console commerçante Frontier-FR (14/11) ====='
+
+
+def frontier_bundle_ok(scenario_root: str | Path) -> bool:
+    """Capacite du scenario : le bundle `modelsFrontier` (consoles APPS) et
+    les noms Frontier n'existent que dans Frontier-FR. Sur un autre scenario,
+    regenerer y ecrirait des blocs au modele absent et un TechTreeNames
+    inconnu (casse l'UI du constructeur)."""
+    return (Path(scenario_root) / 'SharedData' / 'Content' / 'Bundles'
+            / 'modelsFrontier').is_file()
 LICENCE_PRICE = 250_000     # prix d'une licence chez le commerçant
 # (audit 01/12 : 1 M supposait une economie de millions que le
 # scenario ne produit pas ; 250 k reste le plus gros achat courant)
@@ -1121,6 +1130,10 @@ def regen(scenario_root: str | Path) -> dict:
     courantes. Mode fusion : conserve les editions manuelles hors sections
     generees. Retourne un rapport (dict) pour l'interface."""
     root = Path(scenario_root)
+    if not frontier_bundle_ok(root):
+        raise RuntimeError(
+            "bundle modelsFrontier absent : les consoles Frontier ne sont "
+            "pas disponibles dans ce scenario")
     sc = root / 'Content' / 'Configuration'
     items_text = _read(sc / 'ItemsConfig.ecf')
     traders_text = _read(sc / 'TraderNPCConfig.ecf')

@@ -63,6 +63,13 @@ def _scenario(tmp_path) -> Path:
     conf.mkdir(parents=True)
     (conf / "Dialogues.ecf").write_text(ECF_MIN, encoding="utf-8", newline="\n")
     (conf / "Dialogues.csv").write_text(CSV_MIN, encoding="utf-8", newline="\n")
+    # ancrages exiges par la passe (groupes ecrits par les passes de conflit)
+    pf = sc / "Playfields" / "PfTest"
+    pf.mkdir(parents=True)
+    (pf / "playfield_static.yaml").write_text(
+        "POIs:\n    Random:\n"
+        "      - GroupName: ConflictStarterMine\n"
+        "      - GroupName: ConflictZiraxBases\n", encoding="utf-8")
     return sc
 
 
@@ -97,6 +104,21 @@ def test_chapters_added_once(tmp_path):
     assert ligne.split(",")[3].startswith("[c][fbff00]La Ligne de Front")
 
     assert fa.pass_frontline_arc(sc, apply=True)["edits"] == 0
+
+
+def test_anchor_groups_required(tmp_path):
+    """Vecu 03/12 : la passe conflit peut s'arreter (prefab manquant) ; sans
+    ses groupes, les `NearPoi` des missions ne se declenchent jamais — la
+    passe doit refuser d'ecrire des chapitres morts."""
+    from core import frontline_arc as fa
+    sc = _scenario(tmp_path)
+    (sc / "Playfields" / "PfTest" / "playfield_static.yaml").write_text(
+        "POIs:\n    Random: []\n", encoding="utf-8")
+    rep = fa.pass_frontline_arc(sc, apply=True)
+    assert rep["edits"] == 0
+    assert "ancrages absents" in " ".join(rep["details"])
+    assert "pda_FL" not in (sc / "Extras" / "PDA" / "PDA.yaml").read_text(
+        "utf-8")
 
 
 def test_dialogues_added_once(tmp_path):

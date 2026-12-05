@@ -45,7 +45,8 @@ GAME_EVENT_TYPES = (
     "SubjectKilled", "Signal",
     "PlayfieldEntered", "PlayfieldTypeEntered",
     "GameStarted", "GameEnded", "PlayerDied", "PlayerLevelUp",
-    "SettingChanged", "StatusEffectApplied",
+    "DayNightChange",              # confirme dans GameEventType (client 1.20)
+    "SettingChanged", "StatusEffectApplied", "StatusEffectRemoved",
     "AttackedEntity", "KilledEntity",
     "EnterSVCockpit", "EnterGVCockpit",
     "PlacedConstructor", "PlacedFoodProcessor", "PlacedFuelTankInBase",

@@ -100,11 +100,23 @@ def scenario(tmp_path):
     extras = tmp_path / 'Extras'
     extras.mkdir()
     (extras / 'Localization.csv').write_text(LOC, encoding='utf-8')
+    # capacite exigee par regen_apps() : le bundle custom des consoles Frontier
+    bundles = tmp_path / 'SharedData' / 'Content' / 'Bundles'
+    bundles.mkdir(parents=True)
+    (bundles / 'modelsFrontier').write_bytes(b'')
     return tmp_path
 
 
 def _read(root, rel):
     return (root / rel).read_text(encoding='utf-8')
+
+
+def test_regen_apps_requires_frontier_bundle(tmp_path):
+    """Vecu 03/12 : la console APPS pointe un modele du bundle
+    `modelsFrontier` et un TechTreeNames Frontier. Sur un autre scenario,
+    l'ecriture casserait l'UI du constructeur -> refus explicite."""
+    with pytest.raises(RuntimeError, match='modelsFrontier'):
+        regen_apps(tmp_path)
 
 
 def test_apps_premiere_passe(scenario):
@@ -353,30 +365,120 @@ using System.Collections.Generic;
 using UnityEngine;
 using Eleon.Modding;
 
-namespace UnityEngine { public static class Debug {
-  public static void Log(object o) { }
-  public static void LogWarningFormat(string s, params object[] a) { } } }
+namespace UnityEngine {
+  public struct Vector3 {
+    public float x; public float y; public float z;
+    public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+    public static float Distance(Vector3 a, Vector3 b) { return 0f; } }
+  public struct Color {
+    public float r; public float g; public float b; public float a;
+    public Color(float r, float g, float b) { this.r = r; this.g = g; this.b = b; this.a = 1f; } }
+  public static class Debug {
+    public static void Log(object o) { }
+    public static void LogWarningFormat(string s, params object[] a) { } } }
 
 namespace Eleon.Modding {
   public class ItemStack {
     public byte slotIdx; public int id; public int count;
     public int ammo; public int decay;
     public ItemStack(int id, int count) { this.id = id; this.count = count; } }
-  public interface IContainer {
+  public interface IDevice { }
+  public interface IContainer : IDevice {
     List<ItemStack> GetContent();
     void SetContent(List<ItemStack> l);
     int AddItems(int type, int count);
-    int RemoveItems(int type, int count); }
-  public interface ILcd { void SetText(string s); } }
+    int RemoveItems(int type, int count);
+    void Clear(); }
+  public interface ILcd : IDevice {
+    void SetText(string s);
+    string GetText(); }
+  public struct VectorInt3 {
+    public int x; public int y; public int z;
+    public VectorInt3(int x, int y, int z) { this.x = x; this.y = y; this.z = z; } }
+  public enum CoreType { NoData = -1, None, Player, Admin, NoFaction, NoFactionAdmin, NPC, NPCAdmin }
+  public enum DeviceTypeName { All_NOT_USED_YET, AmmoCntr, Container, Fridge, HarvestCntr, LCD, Light, Portal, Teleporter }
+  public interface IDevicePosList {
+    int Count { get; }
+    VectorInt3 GetAt(int index); }
+  public interface IBlock {
+    void Get(out int type, out int shape, out int rotation, out bool active);
+    IBlock ParentBlock { get; }
+    void Set(int? type = null, int? shape = null, int? rotation = null, bool? active = false); }
+  public interface IStructureTank {
+    float Capacity { get; }
+    float Content { get; }
+    bool UsesIntegerAmounts { get; }
+    void AddContent(float amount); }
+  public enum EntityType {
+    Unknown, Player, BA, CV, SV, HV, AstRes, AstVoxel, EscapePod, Animal,
+    Turret, Item, PlayerDrone, Trader, UnderRes, EnemyDrone, PlayerBackpack,
+    DropContainer, ExplosiveDevice }
+  public enum LightType { Point, Spot, Directional, Area, Rectangle, Disc }
+  public interface ILight : IDevice {
+    Color GetColor();
+    void SetColor(Color color);
+    float GetIntensity();
+    void SetIntensity(float intensity);
+    float GetRange();
+    void SetRange(float range);
+    LightType GetLightType();
+    void SetLightType(LightType lightType);
+    void GetBlinkData(out float blinkInterval, out float blinkLength, out float blinkOffset);
+    void SetBlinkData(float blinkInterval, float blinkLength, float blinkOffset);
+    float GetSpotAngle();
+    void SetSpotAngle(float spotAngle); }
+  public interface IStructure {
+    int Id { get; }
+    VectorInt3 MinPos { get; }
+    VectorInt3 MaxPos { get; }
+    CoreType CoreType { get; }
+    IEntity Entity { get; }
+    IStructureTank FuelTank { get; }
+    IStructureTank OxygenTank { get; }
+    IStructureTank PentaxidTank { get; }
+    int BlockCount { get; }
+    int DeviceCount { get; }
+    float TotalMass { get; }
+    int ShieldLevel { get; }
+    bool IsShieldActive { get; }
+    float DamageLevel { get; }
+    int PowerOutCapacity { get; }
+    int PowerConsumption { get; }
+    IPlayer Pilot { get; }
+    T GetDevice<T>(string name) where T : class, IDevice;
+    T GetDevice<T>(VectorInt3 pos) where T : class, IDevice;
+    string[] GetAllCustomDeviceNames();
+    List<VectorInt3> GetDevicePositions(string name);
+    IDevicePosList GetDevices(DeviceTypeName name);
+    IBlock GetBlock(int x, int y, int z);
+    IBlock GetBlock(VectorInt3 p);
+    List<IPlayer> GetPassengers();
+    List<IStructure> GetDockedVessels();
+    Vector3 StructToGlobalPos(VectorInt3 p); }
+  public interface IEntity {
+    int Id { get; }
+    string Name { get; }
+    Vector3 Position { get; }
+    EntityType Type { get; }
+    IStructure Structure { get; } }
+  public interface IPlayer : IEntity { }
+  public interface IPlayfield { Dictionary<int, IEntity> Entities { get; } }
+  public interface IApplication {
+    IPlayer LocalPlayer { get; }
+    Dictionary<string, int> GetBlockAndItemMapping(); }
+  public interface IModApi {
+    IPlayfield ClientPlayfield { get; }
+    IApplication Application { get; } } }
+
+public static class ModManager { public static IModApi ModApi; }
 
 public class PlayerStub { public int Credit; public int UpgradePoints; }
-public class LocalStructureStub {
-  public T GetDevice<T>(string n) where T : class { return null; }
-  public string[] GetAllCustomDeviceNames() { return new string[0]; } }
 
 public class DialogueBase {
-  protected LocalStructureStub LocalStructure = new LocalStructureStub();
+  protected IStructure LocalStructure = null;
   protected PlayerStub Player = new PlayerStub();
+  protected IApplication Application = null;
+  protected IStructure GetStructure(int id) { return null; }
   protected string Loc(string k) { return k; }
   protected string AddToGlobalVar(string k, string v) { return v; }
   protected int AddToGlobalVar(string k, int v) { return v; }
@@ -704,3 +806,175 @@ def test_marqueurs_section_uniques(scenario):
     loc = _read(scenario, 'Extras/Localization.csv')
     assert loc.count('# ===== Console commer') == 1
     assert loc.count('# ===== Console atelier') == 1
+
+
+def test_decon_tables_blocs_et_ressources():
+    """Tables du demontage : recette COMPLETE 100 % (OutputCount divise),
+    heritage Ref/TemplateRoot, PickupTarget pour le mode blocs, noyaux et
+    indestructibles exclus. Items = id config + 8192 (remap runtime), blocs
+    = id tel quel."""
+    from core.console_apps import _decon_tables
+    items = """
+{ +Item Id: 101, Name: IronIngot
+  Category: Components
+}
+{ +Item Id: 102, Name: SteelPlate
+  Category: Components
+}
+"""
+    blocks = """
+{ +Block Id: 300, Name: WallBlocks
+  Category: BuildingBlocks
+}
+{ +Block Id: 301, Name: WallVariant, Ref: WallBlocks
+  PickupTarget: IronIngot
+}
+{ +Block Id: 302, Name: NoRecipeDeco
+  Category: Deco
+  IsDestructible: false
+}
+{ +Block Id: 303, Name: BatchedBlocks
+  TemplateRoot: Batched
+}
+{ +Block Id: 558, Name: Core
+  Class: Core
+}
+{ +Block Id: 10, Name: Grass
+}
+"""
+    templates = """
+{ +Template Name: WallBlocks
+  { Child Inputs
+    IronIngot: 2
+    SteelPlate: 1
+  }
+}
+{ +Template Name: Batched
+  OutputCount: 2
+  { Child Inputs
+    IronIngot: 5
+  }
+}
+"""
+    t = _decon_tables(items, blocks, templates)
+    iron, steel = 101 + 8192, 102 + 8192
+    assert t['recipes'][300] == ((iron, 2), (steel, 1))
+    assert t['recipes'][301] == ((iron, 2), (steel, 1))   # herite du Ref
+    assert t['recipes'][303] == ((iron, 3),)              # 5 / OutputCount 2
+    assert t['pickups'][301] == iron
+    assert t['cores'] == [558]
+    assert 302 in t['skip'] and 558 in t['skip']
+    assert 10 not in t['recipes'] and 10 not in t['pickups']
+    assert t['n_recettes'] == 3 and t['n_recettes_uniques'] == 2
+    assert '300=0' in t['table_b'] and '301=0' in t['table_b']
+    assert '303=1' in t['table_b']
+    assert f'{iron}:2' in t['table_r'] and f'{steel}:1' in t['table_r']
+    assert f'301={iron}' in t['table_p']
+    assert t['cores_cs'] == ',558,'
+    assert ',302,' in t['skip_cs'] and ',558,' in t['skip_cs']
+
+
+def test_outils_rapides_console_et_aide(scenario):
+    """Outils rapides 04/12 : transfert inter-structures, stats, radar,
+    ambiance (ILight/POWER_*), vidage TRASH. Chaque outil a son ecran dedie,
+    jamais AFFICHAGE."""
+    regen_apps(scenario)
+    dlg = _read(scenario, 'Content/Configuration/Dialogues.ecf')
+    assert 'OptionNext_10: Frontier_AppAtelier_Outils' in dlg
+    for etat in ('Outils', 'Transfert', 'Radar', 'Ambiance'):
+        assert f'{{ +Dialogue Name: Frontier_AppAtelier_{etat}\n' in dlg
+    for fonc in ('Frontier_StatsAfficher', 'Frontier_TrashVider',
+                 'Frontier_Transferer', 'Frontier_RadarScan',
+                 'Frontier_RadarAuto', 'Frontier_RadarTick',
+                 'Frontier_RadarStop', 'Frontier_Lumieres',
+                 'Frontier_Power', 'Frontier_EcrireEcran'):
+        assert fonc in dlg, fonc
+    # transfert : format SOURCE>DEST et structure distante #ID:DEST
+    assert "txt.IndexOf('>')" in dlg and "StartsWith('#')" in dlg
+    assert 'GetStructure(id)' in dlg
+    # ecrans dedies
+    for ecran in ('ECRAN_STATS', 'ECRAN_RADAR', 'ECRAN_LOG'):
+        assert ecran in dlg, ecran
+    # radar et ambiance
+    assert 'CallLater(10.0f, Frontier_RadarTick)' in dlg
+    assert 'DeviceTypeName.Light' in dlg and 'SetBlinkData' in dlg
+    assert "StartsWith('POWER_')" in dlg
+    assert "n != 'TRASH' && !n.StartsWith('TRASH_')" in dlg
+    # aide
+    html = (scenario / 'SharedData' / 'Console_Aide.html').read_text(
+        encoding='utf-8')
+    assert 'id="outils"' in html
+    for s in ('Transfert de container', 'SOURCE&gt;#ID:DEST',
+              'Stats du vaisseau', 'Radar', 'AUTO (10 s)',
+              'Ambiance : lumières et devices', 'Vidage TRASH',
+              'ECRAN_STATS', 'ECRAN_RADAR', 'ECRAN_LOG', 'POWER_',
+              'TRASH'):
+        assert s in html, s
+
+
+def test_aide_noms_reserves_par_fonction(scenario):
+    """Demande 04/12 : l'aide doit dire, pour CHAQUE fonction, quels noms
+    poser — et qu'un prefixe d'une fonction n'est jamais celui d'une autre
+    (sinon l'ecran de decon ecrase le tri, etc.)."""
+    regen_apps(scenario)
+    html = (scenario / 'SharedData' / 'Console_Aide.html').read_text(
+        encoding='utf-8')
+    assert '<h2>Noms réservés (à connaître avant de poser)</h2>' in html
+    for s in ('AFFICHAGE', 'AFFICHAGE_&lt;Coffre&gt;', 'SONDE',
+              'TRI_&lt;Catégorie&gt;', 'APPRO', 'APPRO_&lt;Item&gt;',
+              'DECON_&lt;suffixe&gt;', 'ECRAN_DECON', 'DEMANTELER',
+              'ECRAN_STATS', 'ECRAN_RADAR', 'ECRAN_LOG', 'TRASH',
+              'POWER_'):
+        assert s in html, s
+    assert 'Ne mélangez pas les préfixes' in html
+    assert 'Un préfixe = une fonction' in html
+    # chaque section rappelle l'isolation de ses noms
+    assert 'le démontage n\'y écrit pas' in html
+    assert 'ne les nommez jamais <code>DECON' in html
+    assert 'ne sont jamais lus par le tri' in html
+
+
+def test_decon_noeud_console_et_aide(scenario):
+    """Option de demontage dans la console Atelier : cible par noyau
+    DEMANTELER, conteneurs DECON multiples, modes blocs/ressources 100 %,
+    noyau laisse en place. L'aide documente le protocole et les limites."""
+    regen_apps(scenario)
+    dlg = _read(scenario, 'Content/Configuration/Dialogues.ecf')
+    assert 'OptionNext_9: Frontier_AppAtelier_Decon' in dlg
+    assert '{ +Dialogue Name: Frontier_AppAtelier_Decon\n' in dlg
+    deb = dlg.index('{ +Dialogue Name: Frontier_AppAtelier_Decon')
+    fin = dlg.find('{ +Dialogue Name:', deb + 10)
+    node = dlg[deb:fin if fin >= 0 else len(dlg)]
+    assert 'DEMONTER en BLOCS' in node and 'Frontier_DeconBlocs()' in node
+    assert 'DEMONTER en RESSOURCES' in node and \
+        'Frontier_DeconRessources()' in node
+    # cible + conteneurs + mecanique de retrait
+    assert "GetDevicePositions('DEMANTELER')" in dlg
+    assert "n != 'DECON' && !n.StartsWith('DECON_')" in dlg
+    assert 'Frontier_DeconCible' in dlg and 'Frontier_DeconScanner' in dlg
+    assert 'Frontier_DeconRetirer' in dlg and 'Frontier_DeconReprendre' in dlg
+    assert 'Frontier_DeconVerser' in dlg and 'ParentBlock.Set(0)' in dlg
+    assert 'static string Frontier_DeconB' in dlg
+    assert 'CoreType.Player' in dlg
+    # animation : ~10 s en 100 tranches via CallLater, blocs retires par plage
+    assert 'Frontier_DeconTick' in dlg
+    assert 'CallLater(Frontier_DeconDelay, Frontier_DeconTick)' in dlg
+    assert 'Frontier_DeconStep = (Frontier_DeconTotal + 99) / 100;' in dlg
+    assert 'Frontier_DeconDelay = 10.0f / tranches;' in dlg
+    assert "Frontier_DeconAfficherEcran('Demontage '" in dlg
+    assert 'Frontier_DeconRetirer(Frontier_DeconSt, Frontier_DeconPos, i, i + k)' in dlg
+    # ecran DEDIE : le demontage n'ecrit jamais sur les AFFICHAGE du tri
+    assert "'ECRAN_DECON'" in node
+    assert 'AFFICHAGE' not in node
+    assert "n != prefix && !n.StartsWith(prefix + '_')" in dlg
+    # aide HTML
+    html = (scenario / 'SharedData' / 'Console_Aide.html').read_text(
+        encoding='utf-8')
+    assert 'Cinq outils' in html
+    assert 'Démonter une structure' in html
+    for s in ('DEMANTELER', 'DECON_1', 'DECON_A', '100 %', '200 m',
+              'Coffres pleins', 'noyau joueur', '2 000 000',
+              '~10 secondes', 'progressivement', 'ECRAN_DECON',
+              'AFFICHAGE'):
+        assert s in html, s
+    assert 'APP-DECON' in html

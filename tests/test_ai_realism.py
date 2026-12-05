@@ -254,6 +254,72 @@ def test_behaviors_pass(scenario):
     assert "NightWanderSpeed:" not in txt
 
 
+def test_scavenger_hint_uses_the_vanilla_integer(scenario):
+    """Vecu 03/12 : la passe ecrivait `IsScavenger: True` (booleen) alors que
+    la vanille utilise `100` (entier) — 5 valeurs d'un autre type, ignorees
+    au chargement et signalees par le controle des formes."""
+    from core.ai_realism import pass_behaviors
+    path = scenario / "Content" / "Configuration" / "EClassConfig.ecf"
+    path.write_text(path.read_text(encoding="utf-8")
+                    + "{ Entity Name: Slime" + BR + "  MaxHealth: 10" + BR + "}" + BR,
+                    encoding="utf-8", newline="\n")
+    pass_behaviors(scenario, apply=True)
+    txt = path.read_text(encoding="utf-8")
+    assert "IsScavenger: 100" in txt
+    assert "IsScavenger: True" not in txt
+
+
+def test_baiconfig_completes_existing_pools(scenario):
+    """Vecu 03/12 : BAIConfig vanilla ne precharge pas des arbres utilises
+    par nos entites (Fish, ScraperDrone, MainCivilian...) -> la passe
+    complete le fichier existant au lieu de le laisser tel quel."""
+    from core.ai_realism import pass_baiconfig
+    cfg = scenario / "Content" / "Configuration"
+    (cfg / "EClassConfig.ecf").write_text(
+        (cfg / "EClassConfig.ecf").read_text(encoding="utf-8")
+        + "{ Entity Name: TestTreeUser" + BR
+        + "  { Child MainBehavior" + BR
+        + "    BehaviorName: Behaviors/Custom/Tree" + BR
+        + "  }" + BR + "}" + BR, encoding="utf-8", newline="\n")
+    (cfg / "BAIConfig.ecf").write_text(
+        '{ Element Name: BehaviorPoolPreload' + BR
+        + '  Name: "Behaviors/HiLevelTrees/MainAnimal"' + BR
+        + "  Count: 40" + BR + "}" + BR, encoding="utf-8", newline="")
+    rep = pass_baiconfig(scenario, apply=True)
+    assert rep["edits"] >= 2, rep
+    txt = (cfg / "BAIConfig.ecf").read_text(encoding="utf-8")
+    assert "Behaviors/Custom/Tree" in txt
+    assert "Behaviors/AnimalSpecific/Fish/Fish" in txt
+    assert pass_baiconfig(scenario, apply=True)["edits"] == 0
+
+
+def test_perception_pass_adds_group_alert_fear_and_hide(scenario):
+    """Leves moteur 03/12 : FriendAlertRadius/Probability (defaut 0 = aucune
+    propagation), FearSensor absent des proies, HideSensor des embusques,
+    et rythme d'attaque par les Hints."""
+    from core.ai_realism import pass_perception
+    path = scenario / "Content" / "Configuration" / "EClassConfig.ecf"
+    path.write_text(path.read_text(encoding="utf-8")
+                    + "{ Entity Name: Parasaur" + BR + "  MaxHealth: 100" + BR
+                    + "}" + BR
+                    + "{ Entity Name: Crawler" + BR + "  MaxHealth: 100" + BR
+                    + "}" + BR, encoding="utf-8", newline="\n")
+    rep = pass_perception(scenario, apply=True)
+    assert rep["edits"] > 0
+    txt = path.read_text(encoding="utf-8")
+    # PredatorBAITemplate = sentinelle : alerte partagee + rythme
+    assert "FriendAlertRadius: 25" in txt
+    assert "AttackWaitAfterAttack: 2" in txt
+    # Crawler = embuscade : HideSensor + tempo long
+    crawler = txt[txt.find("{ Entity Name: Crawler"):]
+    assert "Child HideSensor" in crawler
+    assert "AttackWaitAfterAttack: 4" in crawler
+    # Parasaur = proie : peur contagieuse
+    para = txt[txt.find("{ Entity Name: Parasaur"):]
+    assert "Child FearSensor" in para and "FearFromFriendDeath: 20" in para
+    assert pass_perception(scenario, apply=True)["edits"] == 0
+
+
 def test_sfxsense_bare_value_repaired_or_removed(scenario):
     """Une valeur SfxSense nue (sans chemin) posée par un run antérieur est
     réparée si l'entité a un son réel, retirée sinon."""
@@ -272,14 +338,26 @@ def test_sfxsense_bare_value_repaired_or_removed(scenario):
 
 
 def test_faction_groups_and_references(scenario):
+    # classes Eden_* de RE2-FR : RE2-FR les definit, les autres scenarios non
+    eclass = scenario / "Content" / "Configuration" / "EClassConfig.ecf"
+    eclass.write_text(
+        eclass.read_text(encoding="utf-8")
+        + "{ Entity Name: Eden_PolarisMiningDrone" + BR + "  Faction: Polaris" + BR + "}" + BR
+        + "{ Entity Name: Eden_PolarisSalvageDrone" + BR + "  Faction: Polaris" + BR + "}" + BR,
+        encoding="utf-8", newline="\n")
     rep = run_passes(scenario, ["faction_groups"], apply=True)[0]
     assert rep["edits"] > 0
     groups = (scenario / "Content" / "Configuration" / "EGroupsConfig.ecf").read_text(
         encoding="utf-8")
-    assert "{ EGroup Name: RaptorsFew" in groups
+    # seuls les groupes dont TOUS les membres existent dans EClassConfig sont
+    # ecrits : RaptorsFew (Raptor absent du fixture) est ignore — vecu 03/12,
+    # un membre inconnu fait planter le chargement du scenario
+    assert "{ EGroup Name: PolarisDronePatrol" in groups
+    assert "RaptorsFew" not in groups
+    assert any("RaptorsFew" in d for d in rep["details"])
     pf = scenario / "Playfields" / "TestPF" / "playfield_static.yaml"
     # le fixture n'est pas dans les cibles GROUP_REFERENCES : rien dans le PF
-    assert "RaptorsFew" not in pf.read_text(encoding="utf-8")
+    assert "PolarisDronePatrol" not in pf.read_text(encoding="utf-8")
 
 
 def test_reputation_restored(scenario):
@@ -291,9 +369,47 @@ def test_reputation_restored(scenario):
     assert '"  -25,   -50,' in txt
 
 
+def test_reputation_skips_foreign_faction_order(scenario):
+    """Vecu 03/12 : les vecteurs de REPUTATION_FIX sont POSITIONNELS. Un
+    scenario dont l'`Order:` differe (Frontier en a 25, RE2 17) recevrait
+    les valeurs sur les mauvaises factions — la passe doit sauter."""
+    from core.ai_realism import pass_reputation
+    path = scenario / "Content" / "Configuration" / "DefReputation.ecf"
+    txt = path.read_text(encoding="utf-8").replace(
+        '"Zirax,  Talon', '"Talon,  Zirax')
+    path.write_text(txt, encoding="utf-8", newline="\n")
+    rep = pass_reputation(scenario, apply=True)
+    assert rep["edits"] == 0 and rep["files"] == 0
+    assert "ordre des factions" in " ".join(rep["details"])
+    assert '" -1000' not in path.read_text(encoding="utf-8")
+
+
+def test_vessel_mapping_skips_missing_target_prefab(scenario):
+    """Vecu 03/12 : les cibles de VESSEL_MAPPING viennent de RE2-FR. Une
+    cible dont le .epb manque ne doit pas remplacer le nom — le playfield
+    citerait un prefab absent (aucun vaisseau ne spawn)."""
+    from core.ai_realism import pass_vessel_mapping
+    pf = scenario / "Playfields" / "TestPF" / "playfield_static.yaml"
+    txt = pf.read_text(encoding="utf-8").replace(
+        "- GroupName: ZiraxBase",
+        "- Name: R2PVZiraxT0\n    - GroupName: ZiraxBase")
+    pf.write_text(txt, encoding="utf-8", newline="\n")
+    cible = scenario / "Prefabs" / "R2PV_ZiraxCutter01.epb"
+    cible.unlink()
+    rep = pass_vessel_mapping(scenario, apply=True)
+    assert rep["edits"] == 0
+    assert "R2PVZiraxT0" in pf.read_text(encoding="utf-8")
+    assert any("prefab cible absent" in d for d in rep["details"])
+    cible.write_bytes(b"")
+    rep = pass_vessel_mapping(scenario, apply=True)
+    assert rep["edits"] == 1
+    assert "R2PV_ZiraxCutter01" in pf.read_text(encoding="utf-8")
+
+
 def test_audit_finds_then_clears(scenario):
     # ajoute une référence morte pour déclencher l'audit vessels
     pf = scenario / "Playfields" / "TestPF" / "playfield_static.yaml"
+    (scenario / "Prefabs" / "R2OPV_PolarisCutter01.epb").write_bytes(b"")
     txt = pf.read_text(encoding="utf-8")
     pf.write_text(txt.replace("- GroupName: ZiraxBase",
                               "- Name: R2OPVPolarisT1\n    - GroupName: ZiraxBase"),

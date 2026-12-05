@@ -43,8 +43,16 @@ l'erreur FATALE « No block id mapping found for block X » (code du chargeur).
 |---|---|---|
 | Chaîne `TechTreeParent` | **5 niveaux max** (exception « TechTree recursion error » au-delà) | code de chargement |
 | Niveaux de déverrouillage | 9 paliers : 1 / 3 / 5 / 7 / 10 / 12 / 15 / 20 / 25 (`UnlockLevel` vanilla ≤ 25) | ItemsConfig + BlocksConfig vanilla |
+| En-têtes de niveau affichés (F3) | **9 par catégorie** ; au-delà, les derniers en-têtes ne sont pas dessinés (les nœuds restent placés dans la grille, sans libellé) | vecu 04/12 : CV Frontier à 11 niveaux distincts (8 et 11 hors échelle) → colonnes 20/25 sans en-tête, arbre cru « limité à 15 » ; en créatif (vanilla, 9 niveaux) les 20/25 s'affichent |
 | `UnlockCost` vanilla | jusqu'à 86 | configs vanilla |
 | Continuité des voies | le jeu signale « Item unlock level of higher tier <= lower tier: X » quand un enfant a un niveau inférieur ou égal à son parent | message de chargement |
+
+Regle : rester a **9 niveaux distincts maximum par categorie**, en
+s'alignant sur l'echelle du jeu. Les niveaux hors echelle (8, 11, 17...)
+consomment un en-tete et peuvent tronquer les derniers (vecu 04/12 :
+`UnlockLevel` 8 et 11 dans CV/Base/Hover, 17 dans SV, remappes sur
+7/10/12/15/20/25 en preservant enfant > parent). Controle prelaunch :
+`scan_tech_tree_headers`.
 
 ## Blueprints (fabriqués et POI)
 
@@ -128,6 +136,15 @@ de lancer le jeu. Deux crashs vecus le 12/11 venaient de la :
 `Container`). Dans les deux cas : `Exception`/`IndexOutOfRangeException` dans
 `EcfFile.ParseLines`, playfield abandonne, `NullReferenceException` dans
 `DeployPciture`, **crash** — et le parseur Python du projet ne voit rien.
+
+Accolade desequilibree hors des trois gros fichiers (`Templates`,
+`BlocksConfig`, `ItemsConfig`, deja couverts par `_check_brace_depth`) :
+un `}` orphelin logue « ECF config Element contains an unexpected '}' in
+line N -- ECF reading stopped » puis « Config file X missing » — le
+fichier entier est ignore (vecu 04/12, `BAIConfig.ecf`). `scan_ecf_braces`
+(prelaunch) le detecte : **erreur** pour une fermante en trop,
+**avertissement** pour un bloc laisse ouvert en fin de fichier (le moteur
+le referme a l'EOF, donc tolere aujourd'hui).
 
 ## Bilan avant lancement : les avertissements, classés (12/11/2026)
 
@@ -1139,6 +1156,14 @@ absentes (DLC/mod) ou une chirurgie qui demande l'éditeur de playfields.
 - **Note** : le cout de craft suit le template du groupe (les variantes
   d'un groupe partagent la recette). Des couts T2 distincts exigeraient
   un bloc groupe T2 dedie + son template.
+- **Variante avec son PROPRE Template (vecu 04/12)** : elle apparait
+  deux fois dans le constructeur (objet craftable separe + choix au clic
+  droit du groupe), alors que les variantes T1 n'ont pas de template.
+  Seul le bloc GROUPE (sans `TemplateRoot`) porte une recette ; la
+  variante herite via `TemplateRoot`. Applique aux 14 variantes de
+  tourelles T2. Controle `scan_template_variant_recipes` (avertissement ;
+  ignore `Target: ""`, les `Class: PlantGrowing` et les stations hors
+  construction).
 
 ## Entree POI aplatie dans un commentaire : le POI n'existe pas
 
@@ -1190,6 +1215,17 @@ absentes (DLC/mod) ou une chirurgie qui demande l'éditeur de playfields.
   mappe sur `BA_Xenu_DroneBase`, mines Colonists/Rados sur
   `BA_CivilExcavationSite`/`BA_CivilMiningHub`), ou importer aussi les
   blocs manquants (chantier separe).
+- **Cas réglé (02/12)** : `Prefabs/BAO_PRO_RELAY.epb` (vanilla) référence
+  4 devices Progenitor — `CommunicatorProgenitor01`, `ContainerProgenitor01`,
+  `ContainerProgenitor01Large`, `LeverProgenitorStand` — définis nulle part
+  dans la config globale : ils vivent dans le scénario du jeu
+  `Content/Scenarios/Default Random EXP/Content/Configuration/BlocksConfig.ecf`,
+  avec leur matériau `hullcombatcharged` (absent lui aussi de
+  `MaterialConfig.ecf` global). Réintégrés **en fin** de `BlocksConfig.ecf`
+  et de `MaterialConfig.ecf` (jamais au milieu : l'Id auto d'un bloc suit
+  l'ordre du fichier) ; prelaunch 0 erreur, 4 avertissements IdMapping
+  disparus. Contrôle : `_check_epb_idmapping` (prélaunch) — il listait déjà
+  exactement ces 4 noms.
 
 ## Passes de conflit : perimetre des fichiers YAML
 
@@ -1224,6 +1260,45 @@ absentes (DLC/mod) ou une chirurgie qui demande l'éditeur de playfields.
   marques des factions sorties ; les blocs natifs (vanille) ne sont
   jamais touches.
 
+## `could not be placed` en cascade : biome de l'ancre et plage inversee (04/12)
+
+Vecu sur Contact Point Alpha (GS_ConflictArid, planet size 3) : **74 POI
+non places sur 158**, liste dominee par le cluster Talon/Tribal, puis
+Farr/Kriel. Trois causes cumulees, aucune signalee par le moteur :
+
+1. **Ancres verrouillees sur un biome absent.** `TribalBazarArid` et
+   `TribalZiggurat` (marquees `POI ANCHOR`) n'acceptent que
+   `Biome: [Oasis, OasisEdge]` ; la planete Conflict Zone n'a que du
+   desert/dunes. 2000 essais echouent, puis TOUS leurs enfants
+   (`TribalVillageAridMain/Aux`, `TalonWood`, `TribalField`,
+   `TribalAridDefence`, `TalonStoneRuin`) echouent aussi : `SpawnPOINear`
+   exige l'ancre posee. Meme piege pour `CivilMain/CivilSettlement` (Oasis,
+   Marsh), `Eggs`, `EggsStarter`, `Ruins`, `Artifacts`.
+2. **Plage inversee.** `SpawnPOINearRange: [5000, 1500]` (Farr) : le
+   placeur lit `Max <= Min ? Min`, donc un anneau a **5000** — hors carte
+   sur une size 3 ; `[5000,15000]` (Kriel) et `[3000,7000]` (Temple) ont le
+   meme defaut. Les enfants (`FarrAuxT1/T2`, `TalonStoneRuin`) suivent.
+3. **Anneau trop serre.** 5 a 8 enfants a `SpawnPOINearRange: [100,200]` :
+   la separation initiale est de 190 blocs, l'anneau ne contient qu'un
+   emplacement ; les essais s'epuisent avant que le rayon ne retombe a 60.
+
+Correctif applique (dev + prod) : biomes des listes Oasis completes avec
+`Dunes, Dunes_1, Sand, SandDrift, Sediment, Savanna, SavannaEdge,
+Grassland, Rocks` ; plages remises dans l'ordre et bornees a 3500 max ;
+anneaux enfants elargis a 500-700. `EpsilonAuxT2` (montagnes seules, relief
+trop raide pour l'emprise) passe en `BiomesExcluded`.
+Controle : `scan_poi_near_range` (avertissement prelaunch pour Min > Max).
+Les deux echecs `NullPOI`/`SignalMarker03` a `SpawnPOIAvoidDistance: 42000`
+sont **intentionnels** (« should usually fail »). Un monde deja genere
+garde ses POI : il faut une **nouvelle partie** pour voir le correctif.
+
+Consequence cote missions : une action PDA `Check: NearPoi` ne pose un
+marqueur que si un POI du playfield courant porte l'un des `Names:`
+(`NearPoiAction.SetPoiMarker`) — groupe non pose = aucun marqueur, aucune
+erreur. Vecu 04/12 sur CPA (« Reperer une base hostile », cible
+`EpsilonAuxT1`). Parade : un groupe de secours toujours pose dans `Names:`
+(ex. `DroneBaseT1`) ou `AllowManualCompletion` (case cochable a la main).
+
 ## Bases de faction non placees : saturation, et `FactionTerritory` a NE PAS utiliser
 
 - **Symptome** : des patrouilleurs volent sans base, aucun territoire de
@@ -1243,6 +1318,45 @@ absentes (DLC/mod) ou une chirurgie qui demande l'éditeur de playfields.
   + nombres/rayons revus, distances `SpawnPOIAvoid` 1 500/900, petits
   prefabs locaux, et **`Territory: False` sur les mines** (7 a 13 par
   planete, elles ne doivent pas revendiquer de territoire).
+- **POSITION DANS LA LISTE (02/12, Contact Point Alpha)** : les bases de
+  faction etaient ajoutees **en fin** de `POIs: Random:`. Quand le
+  remplissage natif (champs/ruines/oeufs) a deja pris les emplacements,
+  les 8 bases passent en dernier et **5 echouent** (`Abyssal`, `Tesch`,
+  `UCH`, `Wastelanders`, `Zirax`) — 50 POI non places sur 154. Correctif :
+  le bloc conflit (bases + `R2DroneBase`) est insere **juste apres le
+  cluster de depart** (les entrees consecutives qui referencent `START`),
+  jamais en tete (NPE RandomPlacer : START pas encore pose) ni en fin de
+  liste. Les **bases** passent aussi en `Territory: False` (comme les
+  mines) pour ne pas bloquer les POI natifs places apres. Generateur :
+  `_ensure_pois` / `_start_cluster_end` (`core/conflict_warfare.py`),
+  test `test_conflict_entries_follow_start_cluster` ; applique aux 102
+  playfields de surface le 02/12 (Akua exemptee), passe idempotente.
+- **Filtre galactique et extension (02/12)** : le moteur ne pose un POI
+  `Faction: X` que si la territoire galactique l'autorise
+  (`P_0.OrderVector(faction)`, GalaxyConfig). Dans un systeme tenu par les
+  maisons Zirax, seules Rados/Xenu/Zirax/Abyssal passent : les autres sont
+  ignorees SANS message et n'apparaissent pas dans `N of M POIs could not
+  be placed` (vecu sur EZOCM I). **Choix du 02/12 (demande Daflo)** : le
+  conflit est etendu a TOUS les territoires — les bases portent
+  `FactionTerritory: [All]` (idiome du corpus : `HVWarlordAttackT1`
+  l'utilise) et restent `Territory: False`, donc elles ne revendiquent
+  rien. **Exclusion : la planete mere de chaque faction** (`Homeworld*`
+  planetaires, 17 playfields) reste 100 % native — `SKIP` du wrapper
+  `tools/_conflict_frontier.py`, bases et patrouilleurs retires, mines
+  conservees. Le test 23/11 (`[All]` cassait les POI Talon d'Akua) avait
+  ete fait AVEC des bases qui revendiquaient le territoire : ne pas
+  remettre `Territory: True`. Les bases portent aussi
+  `Properties: Discovery: False` (visibles des l'arrivee).
+- **Taille de planete (02/12)** : roster et distance d'evitement du START
+  proportionnes a la taille **minimale** du template
+  (`PlanetSize: SizeRange` du `playfield_dynamic.yaml`) : taille 2 -> 4
+  bases / 500-300 m ; **taille 3+ -> recette d'origine** : 8 bases
+  (planete) / 6 (lune) / 1500-900 m. Sans ca, une planete taille 2 ne
+  pose qu'une base sur huit (Ioenav : 43 POI/100 non places). Les **4
+  factions bleues/vertes** (Talon, Polaris, UCH, Trader) sont garanties
+  dans chaque roster (planete 8 : 4 + Zirax + 3 ; lune/espace 6 : 4 +
+  Zirax + 1 ; taille 2 : 3 + Zirax) : sans ca, la carte n'affiche que
+  Pol/Tal/UCH et le reste en rouge.
 - **PIEGE : reduire la densite casse les ancres Talon** (vecu 23/11).
   `pass_scale_pois(0.6)` sur Akua (88-91 → 68-69 POI) a fait echouer
   `AkuaMissionSettlement`, `AkuaMissionArchery`, `AkuaMissionGuardTower`
@@ -1252,8 +1366,10 @@ absentes (DLC/mod) ou une chirurgie qui demande l'éditeur de playfields.
   `tools/_conflict_frontier.py`) et reste 100 % native, gisements inclus.
   Les bases de faction vont sur les 101 autres playfields de surface.
 - **Territoire visible** : `Territory` est **true par defaut** sur
-  `PoiData.RandomPoiData` : des qu'une **base** se pose, elle revendique
-  sa territoire. Les mines sont explicitement `Territory: False`.
+  `PoiData.RandomPoiData` ; nos **bases et nos mines** le passent a
+  `False` (bases : 02/12) pour ne pas bloquer les POI natifs places
+  apres. Consequence assumee : pas de territoire colore autour de nos
+  bases de conflit.
 - **Controle** : le log de creation de partie liste
   `[SSGUIPoi] ... N of M POIs could not be placed` ; compter les lignes
   `Placing FAILED` et verifier qu'aucun nom Talon n'y figure sur Akua. Le
@@ -1320,6 +1436,13 @@ par Eleon ; chaque affirmation a un precedent reel dans le corpus.
   `Amount:` = nombre. `Names:` n'est jamais utilise.
 - **`Check: SubjectKilled`** : `Names:` = **Entity** d'`EClassConfig.ecf`
   (`ZiraxMinigun`, `DroneSmallFast01Minigun`...), jamais `Types:`.
+- **`Check: BlockDestroyed` sur un NOYAU** : `Types:` doit lister **tous**
+  les blocs `Name: Core*` de `BlocksConfig.ecf` du scenario — pas les trois
+  noms vanille. Frontier-FR en definit **six** : `Core`, `CoreNPC`,
+  `CoreNPCAdmin`, `CoreNPCcpu`, `CoreNoCPU`, `CorePlayerAdmin`. Un noyau
+  `CoreNoCPU` detruit ne valide jamais une action qui ne liste que les trois
+  noms vanille : **aucune ligne `ChapAct` au log**, mission bloquee sans
+  erreur.
 - **Recompenses** : les seuls `Type:` du corpus sont `XP`, `UP`,
   `Reputation`, `ReputationTarget`, `LevelTarget`, `LevelIncrease`,
   `DropBox`. **Il n'existe pas de `Type: Item`** (Default Base Attack donne
@@ -1668,28 +1791,63 @@ crash-capable) — `CrushedStone`, `WoodLogs`, `ZiraxCommander`,
 ; règle : après TOUTE modification de `BaseItem`/`DeconOverride`/inputs,
 relancer la détection de cycles.
 
-### « Did not find a position in space for POI using RadialInfo » : repli prévu (25/11)
+### « Did not find a position in space for POI using RadialInfo » : bandes écrites en km (02/12/2026)
 
-**Symptôme** : à la génération d'une nouvelle partie, dizaines d'erreurs
-`-ERR- Did not find a position in space for POI using RadialInfo, switching
-to random position! (1)` (39× le 25/11, 150× le 12/11 selon la seed).
-**Cause** : les POI/astéroïdes des playfields spatiaux positionnés en
-anneau (`RadialInfo: [...min, max...]` étroit, ex. 3,5-4,5) ne trouvent pas
-tous de place libre dans la bande → le moteur applique le repli PRÉVU :
-position aléatoire. **Non bloquant**, purement cosmétique (l'anneau prévu
-n'est pas respecté pour ces entrées) ; hérité de la vanilla/RE2, aucun lien
-avec les templates. **Appliqué le 25/11 soir** : les 181 bandes de largeur
-≤ 1 portées à largeur 2 (`tools/_radial_elargir.py`, 70 fichiers dev) — le
-moteur essaie 100 tirages dans la bande avant le repli. Autres bruits de
-démarrage bénins :
-`Faction.ecf: faction 'Eden_Defender' not found` (référence RE2 morte,
-retirée le 25/11) et `NullReferenceException Vuplex.WebView` (composant
-navigateur intégré d'Eleon pendant le chargement PDA).
+**Symptôme** : à la création d'une nouvelle partie, 39 `-ERR- Did not find a
+position in space for POI using RadialInfo, switching to random position!
+(1)` (150× le 12/11 selon la graine) ; les stations orbitales prévues en
+anneau apparaissent à des distances aléatoires.
+**Cause** : `DeviceSite.PublishProject` (client 1.20.1) lit `RadialInfo[4]`
+et `[5]` comme des UNITÉS (mètres) et tire 100 fois un rayon dans
+`[min,max]` ; `CloneActivity` rejette tout point à moins de 200 m d'un POI
+déjà posé. Le corpus écrit ces bornes en KILOMÈTRES (`[0,0,0,0,3,5,...]` =
+3-5 km) : le rayon tombe à 3-5 m du centre, dans la zone du champ
+d'astéroïdes posé en 0,0,0 → 100 échecs, repli aléatoire. Le repli est PRÉVU
+(non bloquant) mais l'anneau n'est jamais respecté et le log se remplit.
+Agrandir la bande (`_radial_elargir.py`, 25/11) ne corrige rien : c'est
+l'échelle qui est fausse.
+**Correctif** : multiplier les bornes par 1000 (`3-5` → `3000-5000`,
+`1,5-3,5` → `1500-3500`) ; rayon 0-0 (balises à ±10000) intact. Appliqué aux
+184 bandes de 68 `space_dynamic.yaml` de Frontier-FR (dev + prod, `.bin`
+purgés) : boot du dédié **39 → 0** erreur, 0 autre anomalie, 498 playfields.
+**Contrôle** : `scan_radial_band_units` (warning prélaunch : toute bande
+< 200 m centrée sur 0,0,0 d'un playfield spatial) + test
+`tests/test_launch_check.py::test_radial_band_in_kilometers_is_warning`.
 
-Contrôle : `tests/test_launch_check.py::test_template_without_crafttime_or_with_negative_input_is_error`
-(cas sain + cas fautif) ; le corpus actuel ne déclenche aucun des deux.
+### Fenêtre HTML : NRE sur Back/Forward/Reload (02/12/2026)
+
+**Symptôme** : clic sur une flèche de la fenêtre HTML d'aide →
+`NullReferenceException at MenuItemTableConnectionToken.QuoteEmulator`
+(`this.webView.WebView.GoForward()`), une fois, sans autre conséquence.
+**Cause** : `API_OpenHtmlWindow` (DialogueSystem) crée la fenêtre et attache
+les trois boutons ; `CanvasWebViewPrefab.WebView` n'existe qu'après
+l'initialisation du navigateur intégré (et redevient null à la fermeture).
+Un clic pendant cette fenêtre tire sur un `WebView` null — bug vanilla,
+aucun contrôle de nullité. Les pages d'aide du scénario étaient ouvertes
+avec `_bShowNavButtons` par défaut (`true`) : boutons inutiles (pages
+locales, liens d'ancre/langue sur la page) mais cliquables.
+**Correctif** : passer `_bShowNavButtons:false` aux 6 appels
+`%SHARED_DATA%` de `Dialogues.ecf` (Console_Aide ×2,
+Console_Commerce_Aide ×3, Frontier_Scenario ×1). Les pages vanilla du
+corpus désactivent déjà les boutons.
 
 ## PDA : vagues au sol, chaîne sans démarrage, portée warp, instances (relevé 29/11/2026)
+
+### Récompense d'item : `Count` <= `StackSize` (02/12/2026)
+
+**Symptôme** : à chaque chargement du PDA, `-WRN- Malformed item reward
+specification in chapter '...': count too high` (3 chapitres de contrats à
+paliers).
+**Cause** : `StreamProviderConnectionToken` valide chaque `RewardData` :
+`reward.Count > max stack` de l'item (`ItemsConfig.ecf`, `StackSize` hérité
+du `Ref`). `PentaxidCrystal` a une pile de **50** ; les lots donnaient
+60/60/120.
+**Correctif** : découper en plusieurs entrées ≤ pile (60 → 50 + 10,
+120 → 50 + 50 + 20) — totaux conservés. Fait dans le générateur
+(`tools/_frontier_pda.py`, `PALIER_LOT`) et dans le PDA livré, dev + prod.
+**Contrôle** : `scan_pda_reward_stack` (warning prélaunch : lit la pile
+dans l'ItemsConfig du scénario, `Ref` compris) + test
+`tests/test_launch_check.py::test_pda_reward_above_stack_is_warning`.
 
 ### `SpawnEnemy` : 4 champs
 `SpawnEnemy: <n>;<EClass>;<distance m>;<faction>` dans
@@ -1837,3 +1995,169 @@ par la DISTANCE (708-981 AL contre 30-60 AL pour les moteurs standard,
 les deux (scénario + sauvegarde), aucun redémarrage de partie nécessaire.
 
 
+
+
+## Membre d'EGroup d'une classe absente d'EClassConfig : le scenario ne demarre pas (03/12/2026)
+Symptome : au lancement du scenario (avant tout choix de playfield), le log
+porte `Missing entity class internal id=<n> in group=<G> in entity groups`
+puis une exception dans `DialogEditor.OrderVector` ; le jeu ne va pas plus
+loin. Un groupe **jamais reference par aucun playfield** suffit a faire
+echouer le chargement : `EGroupsConfig.ecf` est lu en entier au demarrage.
+Cause : chaque membre d'un EGroup (`Nom: "min, max"`) est resolu en classe
+d'entite ; un nom absent du `EClassConfig.ecf` du scenario casse la lecture.
+Vecu 03/12 : la passe de realisme (`core/ai_realism.py`, groupe
+`faction_groups`) a recopie de RE2-FR `PolarisDronePatrol`
+(`Eden_PolarisMiningDrone`, `Eden_PolarisSalvageDrone`) et
+`PirateHoverPatrol` (`DroneHoverZiraxLaser`, `DroneHoverZiraxRocket`).
+Frontier-FR ne definit **aucune** classe `Eden_*` ni `DroneHover*` : les
+groupes venaient d'un scenario qui, lui, les a.
+Correctif : remplacer le membre par une classe definie dans le scenario
+(Frontier : `DroneSmallPolarisLaser`, `DroneSmallPiratesCannon`) ou retirer
+le groupe ET ses references de playfield. Controle permanent :
+`scan_egroup_unknown_classes` (prelaunch, erreur) compare tout membre cote
+`EGroupsConfig.ecf` aux noms d'`EClassConfig.ecf` ; la passe `faction_groups`
+n'ecrit plus un groupe (ni ses references) si ses classes sont absentes.
+Lecon : une classe d'entite n'est portable entre scenarios que si le
+scenario cible la definit — RE2-FR n'est pas la base commune de Frontier-FR.
+
+
+## Contenu de passe non resolu dans le scenario : classes et prefabs morts (03/12/2026)
+Symptome : aucun au lancement — c'est le piege. Les playfields portent des
+`Name:` qui ne correspondent a RIEN : drones spatiaux jamais spawnes,
+patrouilleurs jamais poses. Vecu 03/12 sur Frontier-FR : **494 references a
+des classes d'entites** et ~200 blocs de patrouilleurs ecrits par les passes
+de conflit avec le contenu de RE2-FR :
+- `_SPACE_DRONES` citait `DroneSpaceZiraxLaser/Plasma`,
+  `DroneSpacePolarisBeamLaser`, `DroneSpaceTraderRailgun` (inexistantes
+  dans la vanille, seulement dans RE2-FR) et le repli
+  `Eden_SpaceDroneBanditT1` (RE2 uniquement) ;
+- `_VESSELS` citait `R2PV_ZiraxCutter01`, `R2OPV_PolarisCutter01`,
+  `ROPV_*`, `OPV_ARCBronco` et l'escorte `DroneHoverZiraxLaser` (idem).
+Cause : les tables de contenu des passes sont ecrites pour UN scenario ;
+aucune ne verifiait son existence dans le scenario cible. Le prelaunch ne
+regardait que `Entities:/Names:` et `Prefab:`/`PrefabName:` — pas les
+`DroneBaseSetup` (classes) ni les `PlanetVessels` (prefabs).
+Correctif :
+- tables ramenees aux classes et prefabs de la VANILLE
+  (`DroneSpaceZiraxArtillery/Cannon/Rocket`, `...PolarisLaser/LaserBolt`,
+  `...TraderPlasma/PlasmaRocket` ; `OPV_ZiraxCorvette3C`,
+  `OPV_PolarisCorvetteKF762`, `OPV_KrielAccipiter`, `OPV_FarrGuardian`,
+  `OPV_ARCSlayer`...) et repli filtre sur l'`EClassConfig` du scenario
+  (`_space_drone_names`) ;
+- `_vessel_items` n'ecrit plus un patrouilleur dont le `.epb` manque ;
+- controle prelaunch `scan_playfield_spawn_classes` (avertissement) et
+  `_check_vessel_prefabs` (avertissement, `PlanetVessels` seulement —
+  `SpaceVessels` porte des GROUPES comme `OPVFarr`, pas des prefabs) ;
+- les anciens noms sont dans `_RETIRED_VESSELS` : un re-run de la passe les
+  retire (`# conflict:auto`), pas d'edition manuelle.
+Regle : un nom de contenu ecrit par une passe (classe, prefab, bloc, item,
+groupe, faction) doit etre resolu dans le scenario cible, sinon la passe
+l'ignore et le dit. Les presets multi-scenarios existent deja
+(`template_autogen.py` : liste de candidats avec repli).
+
+
+## Templates en double pour une meme sortie : « same key » a chaque device (03/12/2026)
+Symptome : au demarrage d'une partie (capsule de depart), le log porte
+`An item with the same key has already been added. Key: 2048` (puis 8794)
+dans `ActivatorSettings.BatchBuildDevice`, appele par
+`TemplateSerializer/PackageFactory.createTileEntity` — une exception par
+device, le jeu continue mais le device est mal initialise.
+Cause : `BatchBuildDevice` construit un dictionnaire `sortie -> template`
+PAR STATION (`Target`). Deux Templates qui produisent le MEME objet pour une
+station commune levent l'exception. Vecu 03/12 : Frontier-FR portait **40
+noms en double** (jusqu'a 5 copies du meme bloc, 126 blocs en trop) : des
+recettes importees plusieurs fois a cote des recettes manuelles
+(`Licence_Frontier`, cibles reduites).
+Correctif : un seul template par sortie et par station. Les variantes de
+meme nom pour des stations DISJOINTES restent legitimes. Le fichier a ete
+dedoublonne en gardant la PREMIERE occurrence (la recette manuelle de
+Daflo), et le prelaunch le verifie desormais :
+`scan_template_duplicate_outputs` (erreur) calcule l'ensemble `Target` de
+chaque bloc et signale toute intersection. Defaut sans `Target:` = `LargeC` ;
+`Target: ""` = aucune station.
+Source des doublons (03/12) : le bouton « Generer les recettes » de la
+fenetre Prix marche (`core/market_balance.py`, `apply_recipes`) ajoutait sa
+recette a chaque clic pour des objets qui avaient DEJA un template, quand
+leur recette existante n'etait pas valorisable (ingredient sans prix ->
+statut famille/cousin). `plan_recipes` exclut desormais tout objet dont le
+template a une cible non vide (« template deja present »), et
+`apply_recipes` re-verifie le fichier et ignore un plan perime.
+
+## `ForceAttack` vers une faction non declaree : erreur au demarrage (03/12/2026)
+Symptome : `-ERR- Faction.ecf: faction with name 'Eden_Defender' not found`
+au lancement du scenario, relation d'attaque ignoree (pas de crash).
+Cause : `pass_force_attack` ecrivait `Eden_Defender` (nom de la faction du
+joueur dans RE2) comme unique cible des factions exemptees de guerre NPC,
+meme dans un scenario qui ne declare pas cette faction (Frontier).
+Correctif : la passe ne cite la faction joueur que si elle est declaree
+dans le `Factions.ecf` du scenario ; sinon elle retire la ligne
+(`Unfriendly: true` porte deja l'hostilite joueur). Controle prelaunch :
+`scan_factions_force_attack` (avertissement), qui compare chaque cible des
+`ForceAttack:` aux blocs `{ Faction Id: ..., Name: "..." }` du meme
+fichier.
+
+
+## IA : cles et limites verifiees dans le client 1.20 (03/12/2026)
+Releve dans les sources decompilees (`src_full2`, classes reelles) ; chaque
+cle est lue par le moteur, mais plusieurs sont silenceuses quand elles sont
+fausses :
+- `AITask-N` : registre `ToolboxOptions` de **53 noms** ; un nom inconnu leve
+  « AI class not found! » (entite non initialisee), et la numerotation doit
+  etre **contigue** (le parseur s'arrete a la premiere tache absente).
+  `AITarget-N` : 6 valeurs (`EntitiesAround`, `DroneDetection`,
+  `PlanetVesselDetection`, `OnHurt`, `Entity`, `Entity500m`).
+- `AttackableTypes` (TargetSensor) : seuls **9 tokens** sont testes
+  (`Animal, Player, HV, SV, CV, PlayerBike, BA, NPCFighter, EnemyDrone`) ;
+  `Civilian/Cyborg/Trader/TroopTransport` sont ignores en silence.
+- `MovementController` : 4 valeurs (`GroundMovement`, `BigSizeFly`,
+  `SmallSizeFly`, `SmallSizeSwim`).
+- `AlertSensor` : `FriendAlertRadius`/`FriendAlertProbability` valent **0**
+  par defaut (aucune propagation entre allies) ; `AlertFromFriendDeath` 60 ;
+  `AlertLevelDrop` 10 ; `NoiseMaxDistance` 50.
+- `FearSensor` : `MaxFear` 50, `FearFromFriendDeath` 15 ; `HideSensor`
+  `AlertMitigationFactor` 1 ; `BodySensor` faim/soif 0.
+- `Hints` : cles **libres** lues par nom dans les arbres (`IsHunting`,
+  `IsScavenger`, `AttackWaitAfterAttack`, `AttackMaxCount`,
+  `AttackRoarBeforeAttack`, `IsRanged`, `Search*`...) ; `IsScavenger` et
+  `IsHunting` ne sont lus que dans `{ Child Hints`.
+- `GroupLeaderPriority` est lu mais aucun consommateur n'est visible cote
+  client : effet non prouve.
+- Vaisseaux : `Mission` n'accepte que `SpacePatrol`, `Freighter`,
+  `Immobile` (toute autre valeur — `PlanetPatrol` de la vanille — ne cree
+  aucune sous-tache) ; `Probability` defaut 1 ; `PauseTimeOnStart` defaut 0 ;
+  `RangePatrolTask.Radius` borne a 0,5 x taille du prefab, `DistToGround`
+  minimum 80 ; `AttackCVCircleAround` (propriete, defaut 100).
+- `BAIConfig.ecf` : `BehaviorPoolPreload` uniquement, doublons ignores
+  (premier gagne) ; un arbre non precharge est charge au premier spawn.
+- `BehaviorPoolPreload` sur un chemin **inexistant** : logue `-ERR- Behavior
+  does not exists: ...` a chaque chargement de playfield (vecu 04/12 :
+  `Behaviors/Activities/AnimalMeleeAttack` ecrit alors que le vrai arbre est
+  `Behaviors/Actions/AnimalMeleeAttack`). Le pool est alors ignore ; la
+  source des noms valides est la chaine `Behaviors/...` de
+  `Client/Empyrion_Data/resources.assets` (`scan_ai_config` la lit, 0,4 s,
+  cache processus).
+- Prefab : un `.epb` dont l'en-tete `Name` est vide (ex. `BA_EmptyPlane`)
+  n'est **pas indexe** comme blueprint -> « Blueprint with filename ... not
+  found » et le groupe de POI qui le cite est ignore.
+Controles ajoutes : `scan_ai_config` (prelaunch ; erreur pour un nom
+inconnu, avertissements pour le reste — dont un arbre `Behaviors/...` absent
+de `resources.assets`) et `scan_poi_group_blueprints` (erreur).
+
+
+## Demontage d'une structure : coordonnees `GetBlock` et offset Y +128 (04/12/2026)
+- **Symptome** : un scan `MinPos..MaxPos` d'une structure via
+  `IStructure.GetBlock(x, y, z)` ne rend que de l'air (ou rien) alors que la
+  structure est pleine.
+- **Cause** : `MinPos`/`MaxPos` sont en coordonnees de structure decalees ;
+  `GetBlock` attend la couche Y du chunk (0..255). EmpyrionScripting ajoute
+  **128** a Y avant chaque lecture (`min.y + 128`, `max.y + 128`) ; les
+  dialogues RE2-FR ecrivent deja `GetBlock(3, 129, 7)`.
+- **Correctif** : appliquer `+128` sur Y dans la boucle de scan (et garder
+  les coordonnees decalees pour `GetBlock`/`ParentBlock.Set`).
+- **Limites constatees** : retirer un device multi-blocs = `ParentBlock.Set(0)`
+  (pas le bloc enfant) ; laisser le noyau (`Class: Core`) sinon la structure
+  s'effondre ; `IContainer.AddItems` renvoie `PrintProcess` (0) meme quand
+  l'ajout a lieu -> mesurer le stock avant/apres ; une boite de scan de plus
+  de ~2 M de cases fige le client, la refuser.
+- **Mise en oeuvre** : `core/console_apps.py` (`_fonc_decon`), page d'aide
+  `SharedData/Console_Aide.html`.

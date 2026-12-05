@@ -367,9 +367,9 @@ CONTRATS = [
      "rewards": (("Item", "MoneyCard", 1000), ("Reputation", "UCH", 25))},
     {"key": "pda_Frontier_ContratLivraison",
      "check": "InventoryContainsCountOfItem",
-     "names": ["Player"], "types": ["IronIngot"], "amount": 30,
-     "ops": ["InventoryOp: IronIngot#-30#0#0"],
-     "rewards": (("Item", "MoneyCard", 600), ("Reputation", "UCH", 15))},
+     "names": ["Player"], "types": ["SteelPlate"], "amount": 120,
+     "ops": ["InventoryOp: SteelPlate#-120#0#0"], "delay": 120,
+     "rewards": (("Item", "MoneyCard", 450), ("Reputation", "UCH", 10))},
     {"key": "pda_Frontier_ContratNettoyage",
      "check": "BlockDestroyed",
      "types": ["Core", "CoreNPC", "CoreNPCAdmin"], "amount": 1, "ops": [],
@@ -393,22 +393,23 @@ CONTRATS = [
                "ZiraxMinigunBaseAttack", "ZiraxShotgunBaseAttack",
                "DroneTroopsTransport", "DroneTroopsTransport01",
                "DroneBatteredCannon", "DroneBatteredBomber"],
-     "amount": 5, "ops": [],
+     "amount": 12, "ops": [], "delay": 180,
      # Audit 01/12 : sans attaque de base, le contrat attendait un tirage
      # aleatoire. L'activation lance la vague elle-meme (2x les kills) :
      # `AttackStructureNearPlayer` fait viser la structure du joueur, donc le
      # scenario reste une defense de base et la tache a toujours de quoi
      # compter. Classes = celles que le check accepte deja.
-     "ops_start": ["SpawnDrone: 10; DroneBaseAttackMinigun; "
+     "ops_start": ["SpawnDrone: 20; DroneBaseAttackMinigun; "
                    "AttackStructureNearPlayer; dummy; Zirax;false;false"],
-     "rewards": (("Item", "MoneyCard", 1200), ("Reputation", "UCH", 30))},
+     "rewards": (("Item", "MoneyCard", 900), ("Reputation", "UCH", 15))},
     {"key": "pda_Frontier_ContratExpedition",
      "check": "PlayfieldEntered",
      # Audit 01/12 : un simple saut dans le playfield etait le meilleur ratio
      # du jeu (500 cr + 50 rep pour 2 minutes). La tache vise maintenant un
      # POI reel du playfield : atterrir et rejoindre l'avant-poste Rados.
      "names": ["Sunrise"], "poi": ["RadosAuxT1Snow"], "amount": 1, "ops": [],
-     "rewards": (("Item", "MoneyCard", 2000), ("Reputation", "UCH", 50))},
+     "delay": 240,
+     "rewards": (("Item", "MoneyCard", 700), ("Reputation", "UCH", 20))},
 ]
 
 CONTRAT_TEXTES_EXTRA = []
@@ -634,7 +635,10 @@ PALIER_LOT = {
     "Livraison": (
         (("PentaxidCrystal", 15), ("NeodymiumIngot", 10)),
         (("PentaxidCrystal", 30), ("NeodymiumIngot", 20), ("ErestrumIngot", 10)),
-        (("PentaxidCrystal", 60), ("NeodymiumIngot", 40), ("ErestrumIngot", 20))),
+        # pentaxid : pile max 50 -> un lot de 60 = 50 + 10 (le moteur rejette
+        # un Count superieur a la pile : « count too high »)
+        (("PentaxidCrystal", 50), ("PentaxidCrystal", 10),
+         ("NeodymiumIngot", 40), ("ErestrumIngot", 20))),
     "Nettoyage": (
         (("MechanicalComponents", 15), ("EnergyMatrix", 3), ("GoldIngot", 10)),
         (("MechanicalComponents", 30), ("EnergyMatrix", 6), ("GoldIngot", 20)),
@@ -645,8 +649,9 @@ PALIER_LOT = {
         (("15mmBulletT2", 700), ("ZascosiumIngot", 20), ("SathiumIngot", 15))),
     "Expedition": (
         (("PentaxidCrystal", 30), ("GoldIngot", 15)),
-        (("PentaxidCrystal", 60), ("ErestrumIngot", 15)),
-        (("PentaxidCrystal", 120), ("ZascosiumIngot", 20))),
+        (("PentaxidCrystal", 50), ("PentaxidCrystal", 10), ("ErestrumIngot", 15)),
+        (("PentaxidCrystal", 50), ("PentaxidCrystal", 50),
+         ("PentaxidCrystal", 20), ("ZascosiumIngot", 20))),
 }
 # libelles lisibles pour les textes (le nom technique ne s'affiche jamais)
 _LOT_NOM = {
@@ -663,9 +668,14 @@ _LOT_NOM = {
 
 
 def _lot_txt(lot) -> tuple:
-    """(EN, FR) du butin d'un palier : "8 zascosium ingots, 300 ..."."""
-    en = ", ".join(f"{n} {_LOT_NOM[i][0]}" for i, n in lot)
-    fr = ", ".join(f"{n} {_LOT_NOM[i][1]}" for i, n in lot)
+    """(EN, FR) du butin d'un palier : "8 zascosium ingots, 300 ...".
+    Totaux par item : un lot peut etre decoupe en plusieurs piles (pentaxid
+    50 max par pile), le texte reste le total."""
+    tot = {}
+    for nom, n in lot:
+        tot[nom] = tot.get(nom, 0) + n
+    en = ", ".join(f"{n} {_LOT_NOM[i][0]}" for i, n in tot.items())
+    fr = ", ".join(f"{n} {_LOT_NOM[i][1]}" for i, n in tot.items())
     return en, fr
 _PALIER_NOM = {"Chasse": ("Hunting", "Chasse"),
                "Livraison": ("Delivery", "Livraison"),
@@ -724,56 +734,115 @@ def contrats_paliers() -> list:
 
 
 REPUTATION_CONTRATS = (
-    ("ArkenianRepublic", "the Arkenian Republic", "la République arkenienne"),
-    ("Tresari", "the Tresari", "les Tresari"),
-    ("Karana", "the Karana", "les Karana"),
-    ("Ravagers", "the Ravagers", "les Ravagers"),
-    ("STRY", "STRY", "STRY"),
-    ("Polaris", "the Polaris", "les Polaris"),
-    ("Trader", "the Trader Guild", "la Guilde des marchands"),
-    ("PrennFederation", "the Prenn Federation", "la Fédération de Prenn"),
+    # (faction, EN, FR, lingot, homeworld ou "", systeme)
+    ("ArkenianRepublic", "the Arkenian Republic", "la République arkenienne",
+     "IronIngot", "Arkenia Prime", "Arkenia"),
+    ("Tresari", "the Tresari", "les Tresari",
+     "CopperIngot", "Nyxia", "Epatria Prime"),
+    ("Karana", "the Karana", "les Karana",
+     "SiliconIngot", "Krichanda", "Rama"),
+    ("Ravagers", "the Ravagers", "les Ravagers",
+     "CobaltIngot", "Vanara II", "Vanara"),
+    ("STRY", "STRY", "STRY", "NeodymiumIngot", "STRY Prime", "Azuldeus"),
+    ("Polaris", "the Polaris", "les Polaris", "GoldIngot", "Polaris Prime",
+     "Arkenia"),
+    ("Trader", "the Trader Guild", "la Guilde des marchands",
+     "SathiumIngot", "Aloura Rho", "Beeli Gamma"),
+    ("PrennFederation", "the Prenn Federation", "la Fédération de Prenn",
+     "ErestrumIngot", "Uavi", "Beeli Gamma"),
 )
 
 
 def contrats_reputation() -> list:
-    """Un contrat de livraison repetable par faction neutre : +75 de
-    reputation avec ELLE (pas l'UCH). Meme idiome que le contrat de
-    Livraison : presence dans l'inventaire puis prelevement.
-    Audit 01/12 : +15 / 45 min demandait 20 contrats (15 h) pour annuler un
-    seul kill (-300) ; +75 / 20 min ramene ca a 4 contrats, ~1 h 20."""
-    return [{"key": "pda_Frontier_Reputation" + faction,
-             "group": GROUPE_REPUTATION,
-             "check": "InventoryContainsCountOfItem",
-             "names": ["Player"], "types": ["IronIngot"], "amount": 30,
-             "ops": ["InventoryOp: IronIngot#-30#0#0"],
-             "delay": 20,
-             "rewards": (("Item", "MoneyCard", 400),
-                         ("Reputation", faction, 75))}
-            for faction, _en, _fr in REPUTATION_CONTRATS]
+    """Un contrat par faction neutre : **1 000 lingots** de SON metal, puis
+    livraison sur son homeworld (arrivee dans le playfield) — sauf STRY,
+    Polaris et Trader, qui n'ont aucun monde d'accueil dans Sectors.yaml :
+    la-bas, l'agent prend la cargaison sur place."""
+    out = []
+    for fac, _en, _fr, lingot, hw, _sys in REPUTATION_CONTRATS:
+        spec = {"key": "pda_Frontier_Reputation" + fac,
+                "group": GROUPE_REPUTATION,
+                "check": "InventoryContainsCountOfItem",
+                "names": ["Player"], "types": [lingot], "amount": 1000,
+                "delay": 20,
+                "ops": [] if hw else [f"InventoryOp: {lingot}#-1000#0#0"],
+                "rewards": (("Item", "MoneyCard", 400),
+                            ("Reputation", fac, 75))}
+        if hw:
+            spec["arrivee"] = hw
+            spec["ops_livraison"] = [f"InventoryOp: {lingot}#-1000#0#0"]
+        out.append(spec)
+    return out
 
 
 def textes_reputation() -> list:
     """[(cle, EN, FR)] des contrats de recuperation de reputation."""
+    metal_en = {"IronIngot": "iron", "CopperIngot": "copper",
+                "SiliconIngot": "silicon", "CobaltIngot": "cobalt",
+                "ErestrumIngot": "erestrum", "NeodymiumIngot": "neodymium",
+                "GoldIngot": "gold", "SathiumIngot": "sathium"}
+    metal_fr = {"IronIngot": "fer", "CopperIngot": "cuivre",
+                "SiliconIngot": "silicium", "CobaltIngot": "cobalt",
+                "ErestrumIngot": "érestrum", "NeodymiumIngot": "néodyme",
+                "GoldIngot": "or", "SathiumIngot": "sathium"}
     out = []
-    for faction, en, fr in REPUTATION_CONTRATS:
+    for faction, en, fr, lingot, hw, sysname in REPUTATION_CONTRATS:
         cle = "pda_Frontier_Reputation" + faction
+        me, mf = metal_en[lingot], metal_fr[lingot]
         out += [
             (cle, "Contract: %s - repair the trust" % en,
              "Contrat : %s - réparer la confiance" % fr),
-            (cle + "_D",
-             "Repeatable. Deliver 30 iron ingots to %s. Payment: 400 credits "
-             "and 75 reputation with them, every time." % en,
-             "Contrat répétable. Livre 30 lingots de fer à %s. Paiement : "
-             "400 crédits et 75 de réputation avec eux, à chaque fois." % fr),
-            (cle + "_T", "Deliver 30 iron ingots", "Livrer 30 lingots de fer"),
-            (cle + "_A", "Deliver 30 iron ingots", "Livrer 30 lingots de fer"),
-            (cle + "_AD",
-             "They remember the shots you fired -- but they also count the "
-             "crates you bring.",
-             "Ils se souviennent des tirs essuyés -- mais ils comptent aussi "
-             "les caisses que tu apportes."),
-            (cle + "_OK", "Trust restored a little.", "La confiance revient un peu."),
+            (cle + "_OK", "Contract fulfilled.", "Contrat rempli."),
         ]
+        if hw:
+            out += [
+                (cle + "_D",
+                 f"Repeatable. Deliver 1,000 {me} ingots to {en}: load them, "
+                 f"then fly to {hw} (system {sysname}). Payment: 400 credits "
+                 f"and 75 reputation.",
+                 f"Contrat répétable. Livre 1 000 lingots de {mf} à {fr} : "
+                 f"charge-les, puis rejoins {hw} (système {sysname}). "
+                 f"Paiement : 400 crédits et 75 de réputation."),
+                (cle + "_T", f"Load 1,000 {me} ingots",
+                 f"Charger 1 000 lingots de {mf}"),
+                (cle + "_A", "Loading", "Chargement"),
+                (cle + "_AD",
+                 f"Keep 1,000 {me} ingots in your inventory. The loaded task "
+                 f"tells you where to deliver.",
+                 f"Garde 1 000 lingots de {mf} dans ton inventaire. Le "
+                 f"chargement complet t'indique où livrer."),
+                (cle + "_OK1",
+                 f"Load complete. Fly the cargo to {hw} (system {sysname}); "
+                 f"delivery validates on arrival.",
+                 f"Chargement complet. Porte la cargaison à {hw} (système "
+                 f"{sysname}) : la livraison se valide à l'arrivée."),
+                (cle + "_T2", f"Deliver to {hw}", f"Livrer à {hw}"),
+                (cle + "_A2", f"Arrival at {hw}", f"Arrivée à {hw}"),
+                (cle + "_AD2",
+                 f"Fly to {hw} (system {sysname}) with the 1,000 ingots: they "
+                 f"are taken on arrival.",
+                 f"Va sur {hw} (système {sysname}) avec les 1 000 lingots : "
+                 f"ils sont prélevés à l'arrivée."),
+                (cle + "_OK2", "Delivery accepted. Trust grows a little.",
+                 "Livraison acceptée. La confiance revient un peu."),
+            ]
+        else:
+            out += [
+                (cle + "_D",
+                 f"Repeatable. Deliver 1,000 {me} ingots to {en} through their "
+                 f"agent. Payment: 400 credits and 75 reputation.",
+                 f"Contrat répétable. Livre 1 000 lingots de {mf} à {fr} par "
+                 f"leur agent. Paiement : 400 crédits et 75 de réputation."),
+                (cle + "_T", f"Deliver 1,000 {me} ingots",
+                 f"Livrer 1 000 lingots de {mf}"),
+                (cle + "_A", f"Deliver 1,000 {me} ingots",
+                 f"Livrer 1 000 lingots de {mf}"),
+                (cle + "_AD",
+                 "They have no homeworld left to receive you: their agent "
+                 "takes the cargo. Keep the ingots on you.",
+                 "Ils n'ont plus de monde d'accueil pour te recevoir : leur "
+                 "agent prend la cargaison. Garde les lingots sur toi."),
+            ]
     return out
 
 
@@ -1169,6 +1238,8 @@ def build_contrat(existing_chapters: list, spec: dict):
         act.children.append(seq_parent("Types", spec["types"], ac))
     act.children.append(e("Amount", str(spec["amount"]), ac))
     act.children.append(e("AllowManualCompletion", "true", ac))
+    if spec.get("arrivee"):
+        act.children.append(e("CompletedMessage", "norm;20|" + spec["key"] + "_OK1", ac))
     actions.children.append(act)
     task.children.append(actions)
     if spec.get("ops_start"):
@@ -1188,6 +1259,23 @@ def build_contrat(existing_chapters: list, spec: dict):
             ops.children.append(e(None, "'" + op + "'", tc + "  ", seq=True))
         task.children.append(ops)
     tasks.children.append(task)
+    if spec.get("arrivee"):
+        task2 = e("TaskTitle", spec["key"] + "_T2", t_ind, seq=True)
+        actions2 = e("Actions", "", tc)
+        act2 = e("ActionTitle", spec["key"] + "_A2", a_ind, seq=True)
+        act2.children.append(e("Description", spec["key"] + "_AD2", ac))
+        act2.children.append(e("Check", "PlayfieldEntered", ac))
+        act2.children.append(seq_parent("Names", [spec["arrivee"]], ac))
+        act2.children.append(e("Amount", "1", ac))
+        act2.children.append(e("CompletedMessage",
+                               "norm;20|" + spec["key"] + "_OK2", ac))
+        actions2.children.append(act2)
+        task2.children.append(actions2)
+        ops2 = e("OnCompletePlayerOps", "", tc)
+        for op in spec["ops_livraison"]:
+            ops2.children.append(e(None, "'" + op + "'", tc + "  ", seq=True))
+        task2.children.append(ops2)
+        tasks.children.append(task2)
     chap.children.append(tasks)
     rew = e("Rewards", "", k)
     for rec in spec["rewards"]:

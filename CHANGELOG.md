@@ -8,6 +8,47 @@ Depuis la **2.6.0**, l'entree du CHANGELOG est la source des notes de
 release : le pipeline l'extrait (`tools/changelog_excerpt.py`) pour remplir le
 titre et le corps du brouillon GitHub. Ecrire l'entree AVANT de taguer.
 
+## [2.10.0] — 2026-12-05
+
+*Équilibrage par famille, synchro production guidée, contrôles renforcés*
+
+### Équilibrage du scénario
+
+- **Valeurs par famille** : chaque règle a un bouton **« Familles… »** avec
+  **« Tout » en première ligne** (une seule valeur, comportement d'avant) ;
+  décoché, on choisit une ou plusieurs familles (Minerais, Lingots,
+  Composants, Plantes, Nourriture, Medical, ArmesJoueur, Munitions, Deco,
+  ArmesCV, Devices, Blocs, Farming, Marchandises, Divers), chacune avec sa
+  valeur. Classement par `Ref` du template, puis `Class` du bloc, puis
+  suffixes du nom ; repli « Divers ».
+- **Deux politiques ajoutées** : **« Plancher à »** (remonte les valeurs sous
+  le seuil) et **« Fixer à »** (impose la valeur). « Plafonner à » ne peut que
+  baisser : un objectif comme 50 000 ne produisait aucune proposition et
+  passait pour une panne.
+- **Aperçu invalidé** dès qu'un réglage change (plus de tableau périmé).
+
+### Synchronisation vers la production
+
+- Le dialogue explique **ce qu'est le dossier cible**, détecte un dossier
+  renommé `<nom>__<ID>` (ID Workshop affiché), vérifie qu'il contient bien un
+  scénario, et **avertit de ne pas s'abonner à son propre item** (une copie
+  souscrite ne peut pas être publiée et est écrasée à chaque mise à jour).
+- Le dossier **`docs/` local du projet n'est plus synchronisé** : les notes
+  internes ne partent jamais dans le dossier livré.
+
+### Pré-lancement
+
+- Contrôle des noms d'arbre de comportement (`BAIConfig`) confrontés aux
+  chaînes réellement présentes dans le client ; accolades ECF non équilibrées.
+- En-têtes d'arbre technologique hors échelle F3 (9 en-têtes par catégorie).
+- Variantes de blocs portant une recette en double ; portées
+  `SpawnPOINearRange` incohérentes.
+
+### Corrections
+
+- **i18n** : interpolations `{n}` / `{rule}` corrigées — plusieurs libellés
+  s'affichaient avec le gabarit brut.
+
 ## [2.9.0] — 2026-12-02
 
 *Deux nouveaux pièges refusés avant le lancement, des passes de conflit qui ne touchent plus les systèmes générés*

@@ -130,6 +130,66 @@ def scan_ecf_monoline(scenario: Path) -> list:
     return out
 
 
+def scan_ecf_braces(scenario: Path) -> list:
+    """[(fichier, ligne, detail)] des accolades desequilibrees d'un `.ecf`.
+
+    Vecu 04/12 : une suppression de bloc laisse un `}` orphelin dans
+    BAIConfig.ecf -> « ECF config Element contains an unexpected '}' in line
+    188 -- ECF reading stopped » puis « Config file BAIConfig missing » : le
+    fichier entier est ignore. Les scans existants restaient verts (ils
+    decoupent sans verifier la profondeur). Comptage hors commentaires
+    (`//`, `#`, `/* */`) et chaines ; le parcours detaille ne tourne que si
+    les comptes bruts divergent (cas rare). Les trois gros fichiers sont
+    deja couverts par `engine_loaders._check_brace_depth` (erreur) : ignores
+    ici pour ne pas doubler l'issue.
+    """
+    conf = Path(scenario) / "Content" / "Configuration"
+    out = []
+    deja = {"Templates.ecf", "BlocksConfig.ecf", "ItemsConfig.ecf"}
+    for path in sorted(conf.glob("*.ecf")) if conf.is_dir() else []:
+        if path.name in deja:
+            continue
+        texte = path.read_bytes().decode("utf-8", errors="replace")
+        if texte.count("{") == texte.count("}"):
+            continue
+        pile, ligne, etat, i = [], 1, "", 0
+        while i < len(texte):
+            ch = texte[i]
+            if ch == "\n":
+                ligne += 1
+                if etat == "ligne":
+                    etat = ""
+            elif etat == "ligne":
+                pass
+            elif etat == "bloc":
+                if ch == "*" and texte[i + 1:i + 2] == "/":
+                    etat, i = "", i + 1
+            elif etat == "chaine":
+                if ch == "\\":
+                    i += 1
+                elif ch == '"':
+                    etat = ""
+            elif ch == "/" and texte[i + 1:i + 2] == "/":
+                etat, i = "ligne", i + 1
+            elif ch == "/" and texte[i + 1:i + 2] == "*":
+                etat, i = "bloc", i + 1
+            elif ch == "#":
+                etat = "ligne"
+            elif ch == '"':
+                etat = "chaine"
+            elif ch == "{":
+                pile.append(ligne)
+            elif ch == "}":
+                if pile:
+                    pile.pop()
+                else:
+                    out.append((path.name, ligne, "accolade fermante en trop"))
+            i += 1
+        for l in pile[:3]:
+            out.append((path.name, l, "accolade ouvrante non fermee"))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # References ECF : les deux crashs du 12/11 (playfield abandonne puis
 # NullReferenceException dans DeployPciture, sans nom de fichier au log).
@@ -239,6 +299,144 @@ def scan_spawnzone_schema(scenario: Path) -> list:
             if dans and re.match(r"^\s*(" + "|".join(SPAWNZONE_ONLY) + r"):", ln):
                 out.append((path.parent.name, path.name, i))
                 break
+    return out
+
+
+def scan_template_variant_recipes(scenario: Path) -> list:
+    """[(fichier, ligne, nom)] des Templates qui CRAFTENT une variante.
+
+    Variante = bloc dont `TemplateRoot:` pointe un AUTRE bloc et qui ne
+    declare pas de categorie visible (`TechTreeNames` absent/vide/Hidden).
+    Vecu 04/12 : les variantes T2 (`TurretMS...T2`, `...T2Retract`) avaient
+    chacune leur Template EN PLUS du bloc groupe (`...T2Blocks`), donc une
+    double entree dans le constructeur (objet craftable + choix au clic
+    droit), contrairement aux variantes T1. Seul le bloc GROUPE a une
+    recette ; la variante herite via `TemplateRoot`. Les Templates
+    `Target: ""` (deconstruction seule) restent legitimes.
+    """
+    root = Path(scenario)
+    conf = root / "Content" / "Configuration"
+    blocks, templates = conf / "BlocksConfig.ecf", conf / "Templates.ecf"
+    if not blocks.is_file() or not templates.is_file():
+        return []
+    infos = {}
+    lignes = read_text_raw(blocks)[0].splitlines()
+    i = 0
+    while i < len(lignes):
+        if not re.match(r"^\s*\{\s*\+?Block", lignes[i]):
+            i += 1
+            continue
+        prof = lignes[i].count("{") - lignes[i].count("}")
+        bloc = [lignes[i]]
+        j = i
+        while prof > 0 and j + 1 < len(lignes):
+            j += 1
+            corps = lignes[j].split("#", 1)[0]
+            prof += corps.count("{") - corps.count("}")
+            bloc.append(lignes[j])
+        nom = re.search(r"Name:\s*([^,\s]+)", bloc[0])
+        if nom:
+            tr = next((m.group(1) for l in bloc
+                       if (m := re.match(r"^\s*TemplateRoot:\s*(\S+)", l))), None)
+            tn = next((m.group(1).strip() for l in bloc
+                       if (m := re.match(r"^\s*TechTreeNames:\s*(.+)$", l))), "")
+            cl = next((m.group(1) for l in bloc
+                       if (m := re.match(r"^\s*Class:\s*(\S+)", l))), "")
+            infos[nom.group(1)] = (tr, tn, cl)
+        i = j + 1
+    # les plantes/cristaux (`Class: PlantGrowing`) ont une recette de
+    # culture/transformation legitime, pas un choix de variante.
+    variantes = {n for n, (tr, tn, cl) in infos.items()
+                 if tr and tr != n and cl != "PlantGrowing"
+                 and tn.strip('" ') in ("", "Hidden")}
+    if not variantes:
+        return []
+    out = []
+    lignes = read_text_raw(templates)[0].splitlines()
+    i = 0
+    while i < len(lignes):
+        m = re.match(r"^\s*\{\s*\+?Template Name:\s*(\S+)", lignes[i].split("#", 1)[0])
+        if not m or m.group(1) not in variantes:
+            i += 1
+            continue
+        prof = lignes[i].count("{") - lignes[i].count("}")
+        bloc = [lignes[i]]
+        j = i
+        while prof > 0 and j + 1 < len(lignes):
+            j += 1
+            corps = lignes[j].split("#", 1)[0]
+            prof += corps.count("{") - corps.count("}")
+            bloc.append(lignes[j])
+        cible = next((re.search(r'^\s*Target:\s*("[^"]*"|\S*)', l)
+                      for l in bloc if re.match(r"^\s*Target:", l)), None)
+        stations = ({"LargeC"} if cible is None else
+                    {x.strip() for x in cible.group(1).strip('"').split(",") if x.strip()})
+        # seules les stations de CONSTRUCTION creent la double entree ;
+        # les recettes de transformation (FoodP...) sur les plantes ou les
+        # stades de pousse restent legitimes.
+        if stations & {'LargeC', 'AdvC', 'SmallC', 'HoverC', 'BaseC', 'SurvC'}:
+            out.append((templates.name, i + 1, m.group(1)))
+        i = j + 1
+    return out
+
+
+TECH_HEADERS_MAX = 9
+
+
+def scan_tech_tree_headers(scenario: Path) -> list:
+    """[(fichier, categorie, detail)] des categories dont les niveaux
+    DISTINCTS depassent 9.
+
+    Vecu 04/12 : l'ecran F3 ne rend que **9 en-tetes de niveau** par
+    categorie ; au-dela, les noeuds restent places dans la grille mais les
+    derniers en-tetes (20/25) ne sont pas dessines. Le CV de Frontier avait
+    11 niveaux distincts (8 et 11 hors echelle) : le joueur ne voyait que
+    jusqu'a 15 et croyait l'arbre tronque. La vanilla a exactement 9
+    jalons (1/3/5/7/10/12/15/20/25) : rester a <= 9 niveaux distincts.
+    """
+    from core.tech_tree import load_tech_tree   # import local : cycle evite
+    root = Path(scenario)
+    conf = root / "Content" / "Configuration"
+    blocks, items = conf / "BlocksConfig.ecf", conf / "ItemsConfig.ecf"
+    if not blocks.is_file():
+        return []
+    tree = load_tech_tree(blocks, items if items.is_file() else None,
+                          vanilla_root="")
+    niveaux: dict = {}
+    for node in tree.nodes:
+        for cat in node.categories:
+            if cat == "Hidden":
+                continue
+            niveaux.setdefault(cat, set()).add(node.unlock_level)
+    out = []
+    for cat, levels in sorted(niveaux.items()):
+        if len(levels) > TECH_HEADERS_MAX:
+            out.append((blocks.name, cat, f"{len(levels)} niveaux distincts: "
+                        + ", ".join(str(x) for x in sorted(levels))))
+    return out
+
+
+def scan_poi_near_range(scenario: Path) -> list:
+    """[(playfield, fichier, ligne, detail)] des `SpawnPOINearRange` dont le
+    Min depasse le Max.
+
+    Vecu 04/12 (GS_ConflictArid, planet size 3) : `[5000, 1500]` — le placeur
+    lit alors `Min` seul (anneau a 5000) ; tous les candidats sortent de la
+    carte, le POI echoue apres 2000 essais et ses `SpawnPOINear` enfants
+    echouent en cascade (« could not be placed »). Aucune erreur au log pour
+    la valeur elle-meme. Regle : ecrire `[min, max]` avec min <= max.
+    """
+    pf = Path(scenario) / "Playfields"
+    out = []
+    for path in sorted(pf.glob("*/playfield*.yaml")) if pf.is_dir() else []:
+        for i, ln in enumerate(path.read_bytes().decode("utf-8", errors="replace")
+                               .splitlines(), 1):
+            if ln.lstrip().startswith("#"):
+                continue
+            m = re.search(r"SpawnPOINearRange:\s*\[\s*(-?\d+)\s*,\s*(-?\d+)\s*\]", ln)
+            if m and int(m.group(1)) > int(m.group(2)):
+                out.append((path.parent.name, path.name, i,
+                            f"[{m.group(1)}, {m.group(2)}]"))
     return out
 
 
@@ -415,7 +613,10 @@ _FUNCTIONS_RE = re.compile(r'\s*Functions:\s*"(.*)"\s*$')
 _VARIABLE_RE = re.compile(r'\s*Variable_\d+:\s*"(\w+)"')
 _DECL_RE = re.compile(
     r"\b(?:out\s+)?(?:int|var|long|float|double|bool|string)\s+(\w+)\b")
-_SELF_RE = re.compile(r"\b(\w+)\s*=\s*\1\b")
+# un identifiant C# ne commence jamais par un chiffre : sans [A-Za-z_], les
+# tables compactes du demontage (`1167=1167`) etaient prises pour des
+# auto-affectations et signalees comme variables non declarees.
+_SELF_RE = re.compile(r"\b([A-Za-z_]\w*)\s*=\s*\1\b")
 # un champ Functions doit DECLARER des membres de classe : tout le reste
 # (appel nu, statement) finit au niveau classe -> CS1520/CS0501
 _FUNC_DECL_OK = ('void ', 'bool ', 'int ', 'float ', 'double ', 'string ',
@@ -657,8 +858,12 @@ def scan_dialogue_fonctions_manquantes(scenario: Path) -> list:
         etats[m.group(1)] = (cibles, m.group(2))
     racines = _racines_dialogue(blocs.read_bytes().decode(
         "utf-8", errors="replace").replace("\r\n", "\n"))
-    decl = re.compile(r"\b(?:void|int|bool|float|double|string)\s+"
-                      r"(Frontier_\w+)\s*\(")
+    # types de retour du C# dialogue : les primitives, mais aussi les
+    # interfaces Eleon.Modding (IStructure, IContainer...) et les generiques
+    # utilises par les nouvelles fonctions de demontage.
+    decl = re.compile(
+        r"\b(?:void|int|bool|float|double|string|"
+        r"[A-Z]\w*(?:<[^>]+>)?)\s+(Frontier_\w+)\s*\(")
     appel = re.compile(r"\b(Frontier_\w+)\s*\(")
     out: list = []
     for racine in sorted(racines):
@@ -1061,6 +1266,45 @@ def scan_playfield_legacy_keys(scenario: Path) -> list:
     return out
 
 
+_RADIAL_RE = re.compile(r"^[ \t]*RadialInfo:[ \t]*\[([^\]]*)\]")
+
+
+def scan_radial_band_units(scenario: Path) -> list:
+    """[(fichier, ligne, min, max)] des bandes RadialInfo < 200 m centrees
+    sur l'origine : valeurs ecrites en KILOMETRES lues en UNITES par le
+    moteur.
+
+    Vecu 02/12 (Frontier-FR) : 39 `-ERR- Did not find a position in space
+    for POI using RadialInfo, switching to random position!` a chaque
+    creation de partie. `DynamicSpacePlayfield.PublishProject` tire 100 fois
+    un rayon dans [min,max] et rejette tout point a moins de 200 m d'un POI
+    deja pose : une bande 3-5 (m) du centre est toujours dans la zone du
+    champ d'asteroides pose en 0,0,0 -> 100 echecs, repli aleatoire. Le
+    corpus (vanille comprise) ecrivait 3,5 pour 3,5 km. Correctif : x1000
+    (3-5 -> 3000-5000). Le rayon 0-0 est legitime (position exacte, ex.
+    balises a +-10000) : ignore."""
+    root = Path(scenario)
+    out = []
+    for path in sorted((root / "Playfields").glob("*/space_dynamic.yaml")):
+        for i, ligne in enumerate(read_text_raw(path)[0].splitlines(), 1):
+            if ligne.lstrip().startswith("#"):
+                continue
+            m = _RADIAL_RE.match(ligne)
+            if not m:
+                continue
+            champs = [c.strip() for c in m.group(1).split(",")]
+            if len(champs) < 6:
+                continue
+            try:
+                centre = [float(c) for c in champs[:3]]
+                lo, hi = float(champs[4]), float(champs[5])
+            except ValueError:
+                continue
+            if centre == [0.0, 0.0, 0.0] and 0 < hi < 200:
+                out.append((str(path.relative_to(root)), i, lo, hi))
+    return out
+
+
 _PDA_TASK_KEYS = None      # rempli depuis le schema PDA (une seule source)
 
 
@@ -1353,6 +1597,70 @@ def scan_pda_ops_unquoted(scenario: Path) -> list:
             continue
         if ": " in item or item.endswith(":"):
             out.append((str(pda.relative_to(root)), i, item))
+    return out
+
+
+def scan_pda_reward_stack(scenario: Path) -> list:
+    """[(fichier, ligne, item, count, pile)] des recompenses d'ITEM dont le
+    `Count` depasse la pile de l'objet (`StackSize`, herite du `Ref`).
+
+    Vecu 02/12 (Frontier-FR) : `PentaxidCrystal` a une pile de 50 et les lots
+    a paliers en donnaient 60/60/120 -> le moteur logue a chaque chargement du
+    PDA « Malformed item reward specification in chapter '...': count too
+    high » (client 1.20.1 : `reward.Count > max stack`). La recompense est mal
+    formee ; il faut la decouper en plusieurs entree <= pile (60 -> 50 + 10).
+    """
+    root = Path(scenario)
+    conf = root / "Content" / "Configuration" / "ItemsConfig.ecf"
+    pda = root / "Extras" / "PDA" / "PDA.yaml"
+    if not (conf.is_file() and pda.is_file()):
+        return []
+    from core.ecf.model import EcfBlock
+    from core.ecf.parser import parse_ecf_file
+    defs = {}
+    for node in parse_ecf_file(conf).nodes:
+        if not isinstance(node, EcfBlock):
+            continue
+        nom = node.get_property("Name")
+        if not nom:
+            continue
+        pile = node.get_property("StackSize")
+        ref = node.get_property("Ref") or ""
+        try:
+            direct = int(float(pile)) if pile is not None else None
+        except ValueError:
+            direct = None
+        defs[str(nom).strip()] = (str(ref).strip().strip('"'), direct)
+    piles = {}
+
+    def _pile(nom, vus=()):
+        if nom in piles:
+            return piles[nom]
+        if nom in vus or nom not in defs:
+            return None
+        ref, direct = defs[nom]
+        val = direct if direct is not None else _pile(ref, vus + (nom,))
+        if val is not None:
+            piles[nom] = val
+        return val
+
+    for nom in defs:
+        _pile(nom)
+    out = []
+    lignes = read_text_raw(pda)[0].splitlines()
+    for i, ligne in enumerate(lignes):
+        m = re.match(r"^\s*- Item:[ \t]*([A-Za-z0-9_]+)[ \t]*$", ligne)
+        if not m or m.group(1) not in piles:
+            continue
+        for k in (i + 1, i + 2):
+            c = (re.match(r"^\s*Count:[ \t]*(\d+)[ \t]*$", lignes[k])
+                 if k < len(lignes) else None)
+            if c:
+                if int(c.group(1)) > piles[m.group(1)]:
+                    out.append((str(pda.relative_to(root)), i + 1,
+                                m.group(1), int(c.group(1)),
+                                piles[m.group(1)]))
+                break
     return out
 
 
@@ -2021,4 +2329,478 @@ def scan_lootgroup_param1_float(scenario: Path) -> list:
         if m and "." in m.group(2):
             out.append((str(path.relative_to(root)), i, groupe,
                         m.group(1).strip()))
+    return out
+
+
+def scan_egroup_unknown_classes(scenario: Path) -> list:
+    """[(fichier, ligne, groupe, classe)] des membres d'un EGroup dont la
+    classe n'existe pas dans `EClassConfig.ecf`.
+
+    Vecu 03/12 (crash au lancement du scenario) : la passe de realisme a
+    ajoute les groupes de RE2-FR `PolarisDronePatrol` (Eden_*) et
+    `PirateHoverPatrol` (DroneHover*) a Frontier-FR, qui ne definit aucune de
+    ces classes. Au chargement de la config : « Missing entity class internal
+    id=... in group=... in entity groups » puis exception — le scenario ne
+    demarre pas, avant meme le choix du playfield. Les cles de groupe
+    (`Faction:`, `SpawnInSameDirection:`) ne sont pas des classes : seuls les
+    membres de la forme `Nom: "min, max"` sont verifies.
+    """
+    root = Path(scenario)
+    conf = root / "Content" / "Configuration"
+    eclass = conf / "EClassConfig.ecf"
+    groups = conf / "EGroupsConfig.ecf"
+    if not eclass.is_file() or not groups.is_file():
+        return []
+    classes = set(re.findall(r"\{\s*\+?Entity Name:\s*([A-Za-z0-9_]+)",
+                             read_text_raw(eclass)[0]))
+    out = []
+    groupe = None
+    for i, ligne in enumerate(read_text_raw(groups)[0].splitlines(), 1):
+        if ligne.lstrip().startswith("#"):
+            continue
+        m = re.match(r"\{\s*\+?EGroup\s+Name:\s*(\S+)", ligne)
+        if m:
+            groupe = m.group(1)
+            continue
+        if ligne.lstrip().startswith("}"):
+            groupe = None
+            continue
+        if groupe is None:
+            continue
+        m = re.match(r'\s*([A-Za-z0-9_]+)\s*:\s*"', ligne)
+        if m and m.group(1) not in classes:
+            out.append((str(groups.relative_to(root)), i, groupe, m.group(1)))
+    return out
+
+
+# Sections de `DroneBaseSetup:` ou `Name:` designe une CLASSE d'entite :
+# `- FreeDrones:` (liste), `StockDescription > Name:` et les stocks planetaires
+# `- Name: X` suivis d'un `Type: FighterDrone/TroopTransport`.
+_DB_HEAD_RE = re.compile(r"^DroneBaseSetup:\s*(?:#.*)?$")
+_DB_FREE_RE = re.compile(r"^(\s+)- FreeDrones:\s*(?:#.*)?$")
+_DB_LIST_RE = re.compile(r"^\s+- Name:\s*\[([^\]]*)\]")
+_DB_SCALAR_RE = re.compile(r"^\s+- Name:\s*([A-Za-z0-9_]+)\s*$")
+_DB_TYPE_RE = re.compile(
+    r"^\s+Type:\s*(?:FighterDrone|TroopTransport)\s*$")
+_DB_STOCK_RE = re.compile(r"^\s+StockDescription:\s*(?:#.*)?$")
+_DB_NAME_RE = re.compile(
+    r"^\s+Name:\s*(?:\[([^\]]*)\]|([A-Za-z0-9_]+))\s*$")
+
+
+def scan_playfield_spawn_classes(scenario: Path) -> list:
+    """[(fichier, ligne, classe)] des classes d'entites citees par un
+    `DroneBaseSetup:` de playfield et absentes de `EClassConfig.ecf`.
+
+    Vecu 03/12 : la passe de conflit ecrivait les drones spatiaux de RE2-FR
+    (`DroneSpaceZiraxLaser/Plasma`, `...PolarisBeamLaser`, `...TraderRailgun`,
+    `Eden_SpaceDroneBanditT1`) dans les 56 playfields spatiaux de Frontier-FR,
+    qui ne definit aucune de ces classes : 494 references mortes, sans aucun
+    controle (les scans ne verifiaient que `Entities:/Names:`).
+    """
+    root = Path(scenario)
+    eclass = root / "Content" / "Configuration" / "EClassConfig.ecf"
+    if not eclass.is_file():
+        return []
+    classes = set(re.findall(r"\{\s*\+?Entity Name:\s*([A-Za-z0-9_]+)",
+                             read_text_raw(eclass)[0]))
+    out = []
+    for path in sorted((root / "Playfields").glob("*/*.yaml")):
+        if path.name not in ("playfield_static.yaml", "playfield_dynamic.yaml",
+                             "space_dynamic.yaml", "playfield.yaml"):
+            continue
+        lignes = read_text_raw(path)[0].splitlines()
+        # pile des cles ouvertes dans DroneBaseSetup (indent, nom) : le
+        # contexte d'un `Name:` est la derniere cle, pas l'indentation brute
+        # (FreeDrones a 6 esp, SpaceVessels a 8, leurs items a 10).
+        pile = []
+        for i, brute in enumerate(lignes):
+            if brute.lstrip().startswith("#"):
+                continue
+            ligne = brute.split("#", 1)[0].rstrip()
+            if not ligne.strip():
+                continue
+            ind = len(ligne) - len(ligne.lstrip())
+            if ind == 0 and ligne[0].isalpha():
+                pile = [(0, "DroneBaseSetup")] if _DB_HEAD_RE.match(ligne) else []
+                continue
+            while pile and pile[-1][0] >= ind:
+                pile.pop()
+            if not pile:
+                continue
+            libre = _DB_FREE_RE.match(ligne)
+            cle = re.match(r"^(\s*)([A-Za-z_]\w*):\s*(?:#.*)?$", ligne)
+            if libre:
+                pile.append((ind, "FreeDrones"))
+                continue
+            if cle and not ligne.lstrip().startswith("-"):
+                pile.append((ind, cle.group(2)))
+                continue
+            ctx = pile[-1][1]
+            m = _DB_LIST_RE.match(ligne) if ctx == "FreeDrones" else None
+            if ctx == "StockDescription":
+                m = _DB_NAME_RE.match(ligne)
+            if m:
+                # `- Name: []` (liste vide) : groupe 2 absent du motif
+                champ = next((g for g in m.groups() if g), "")
+                for jeton in champ.split(","):
+                    nom = jeton.strip().strip("'\"")
+                    if nom and nom not in classes:
+                        out.append((str(path.relative_to(root)), i + 1, nom))
+                continue
+            m = _DB_SCALAR_RE.match(ligne)
+            if m and any(_DB_TYPE_RE.match(x)
+                         for x in lignes[i + 1:i + 6]):
+                if m.group(1) not in classes:
+                    out.append((str(path.relative_to(root)), i + 1,
+                                m.group(1)))
+    return out
+
+
+def scan_factions_force_attack(scenario: Path) -> list:
+    """[(fichier, ligne, faction, cible)] des cibles d'un `ForceAttack:`
+    absentes des factions declarees dans le meme fichier.
+
+    Vecu 03/12 : `pass_force_attack` ecrivait `Eden_Defender` (faction joueur
+    de RE2) dans Frontier, qui ne la declare pas -> au demarrage
+    « -ERR- Faction.ecf: faction with name 'Eden_Defender' not found », et la
+    relation d'attaque est ignoree (pas de crash). Le nom de la faction
+    joueur depend du scenario : ne jamais l'ecrire en dur.
+    """
+    root = Path(scenario)
+    path = root / "Content" / "Configuration" / "Factions.ecf"
+    if not path.is_file():
+        return []
+    texte = read_text_raw(path)[0]
+    noms = set(re.findall(
+        r'\{\s*Faction Id:\s*\d+,\s*Name:\s*"([A-Za-z0-9_]+)"', texte))
+    out = []
+    faction = None
+    for i, ligne in enumerate(texte.splitlines(), 1):
+        if ligne.lstrip().startswith("#"):
+            continue
+        m = re.match(r'\{\s*Faction Id:\s*\d+,\s*Name:\s*"([A-Za-z0-9_]+)"',
+                     ligne)
+        if m:
+            faction = m.group(1)
+            continue
+        if ligne.lstrip().startswith("}"):
+            faction = None
+            continue
+        m = re.match(r"\s*ForceAttack:\s*(.*)$", ligne)
+        if not (m and faction):
+            continue
+        valeur = m.group(1).split("#", 1)[0].strip().strip('"')
+        for jeton in valeur.split(","):
+            cible = jeton.strip()
+            if cible and cible not in noms:
+                out.append((str(path.relative_to(root)), i, faction, cible))
+    return out
+
+
+def _template_blocks(texte: str) -> list:
+    """[(debut, fin, nom, target)] des blocs `Template` (accolades comptees,
+    commentaires retires). `Target` absent = `LargeC` (defaut du moteur) ;
+    `Target: ""` = ensemble vide."""
+    lignes = texte.splitlines()
+    out = []
+    i = 0
+    while i < len(lignes):
+        ligne = lignes[i].split("#", 1)[0].rstrip()
+        m = re.match(r"\{\s*\+?Template Name:\s*(\S+)", ligne)
+        if not m:
+            i += 1
+            continue
+        nom, prof, j = m.group(1), ligne.count("{") - ligne.count("}"), i
+        while prof > 0 and j + 1 < len(lignes):
+            j += 1
+            corps = lignes[j].split("#", 1)[0]
+            prof += corps.count("{") - corps.count("}")
+        corps = chr(10).join(lignes[i:j + 1])
+        cible = re.search(r'(?m)^[ \t]*Target:[ \t]*("[^"]*"|\S*)', corps)
+        if cible is None:
+            stations = {"LargeC"}
+        else:
+            stations = {x.strip() for x in
+                        cible.group(1).strip('"').split(",") if x.strip()}
+        out.append((i, j, nom, stations))
+        i = j + 1
+    return out
+
+
+def scan_template_duplicate_outputs(scenario: Path) -> list:
+    """[(fichier, ligne, nom, stations)] des Templates qui produisent le
+    MEME objet pour une station commune.
+
+    Vecu 03/12 : `ActivatorSettings.BatchBuildDevice` construit un
+    dictionnaire `sortie -> template` PAR STATION ; deux templates de meme
+    sortie sur une station commune levent « An item with the same key has
+    already been added » a chaque creation de tile entity (constructeur de
+    la capsule de depart : 2x key 2048, 1x 8794). Frontier en portait 40
+    noms dupliques (jusqu'a 5 copies). Des variantes de MEME nom pour des
+    stations DISJOINTES restent legitimes.
+    """
+    root = Path(scenario)
+    path = root / "Content" / "Configuration" / "Templates.ecf"
+    if not path.is_file():
+        return []
+    blocs = _template_blocks(read_text_raw(path)[0])
+    par_nom = {}
+    out = []
+    for debut, fin, nom, stations in blocs:
+        vus = par_nom.setdefault(nom, [])
+        for d0, f0, st0 in vus:
+            communes = stations & st0
+            if communes:
+                out.append((str(path.relative_to(root)), debut + 1, nom,
+                            tuple(sorted(communes))))
+                break
+        vus.append((debut, fin, stations))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# IA : cles et valeurs lues par le moteur (client 1.20, decompile)
+# ---------------------------------------------------------------------------
+# Registre ToolboxOptions (MemoryHelper : "EAI" + nom). Un nom inconnu leve
+# « AI class not found! » et l'entite ne s'initialise pas.
+AI_TASKS = frozenset("""
+Swim Territorial AttackLocal Approach ApproachAttack ApproachSpot
+WanderDistance Wander FollowLeader RangedAttackTarget FleeOnHurt ReturnHome
+RunawayFromEntity TurretAttackTarget TurretAimTarget TurretFindBestTarget
+TurretActivateAll TraderTalksTo EntityTalksTo DroneRangePatrol
+ManagerRangePatrol DroneAttackTarget ManagerVesselAttack DroneFindTargetIfHurt
+DroneHuntAfterLostDetection DronePathPatrol ManagerPathPatrol
+DroneSentryPatrol ManagerTroopTransport ManagerFreighter ManagerShipFighter
+ManagerFreeFighter ManagerGroundBase ManagerDroneGuardArea
+ManagerPlanetVessel ManagerSpaceVessel ManagerVesselCaptured
+TargetEntitiesAround TargetDroneDetection TargetPlanetVesselDetection
+TargetOnHurt TargetEntity TargetEntity500m AttackManeuverCVCircle
+AttackBomberJetFly AttackInterceptorJetFly ManagerHelicopterAttack
+ManagerFighterBays AttackShipFighterLauncher ManagerShipFighterDetection
+ManagerRelationship ManagerOverride ManagerSimpleDetectionForPOI
+""".split())
+AI_TARGETS = frozenset({"EntitiesAround", "DroneDetection",
+                        "PlanetVesselDetection", "OnHurt", "Entity",
+                        "Entity500m"})
+# BAISensorTarget.SelectStream ne teste QUE ces 9 sous-chaines ; les autres
+# tokens d'AttackableTypes sont ignores en silence.
+AI_ATTACKABLE = frozenset({"Animal", "Player", "HV", "SV", "CV", "PlayerBike",
+                           "BA", "NPCFighter", "EnemyDrone"})
+AI_MOVEMENT = frozenset({"GroundMovement", "BigSizeFly", "SmallSizeFly",
+                         "SmallSizeSwim"})
+AI_MISSIONS = frozenset({"SpacePatrol", "Freighter", "Immobile"})
+_ENTITY_HEAD_RE = re.compile(r"^\{\s*\+?Entity Name:\s*([A-Za-z0-9_]+)")
+_AITASK_RE = re.compile(r"^\s*AITask-(\d+):\s*([A-Za-z0-9_]+)")
+_AITARGET_RE = re.compile(r"^\s*AITarget-(\d+):\s*([A-Za-z0-9_]+)")
+_MOVEMENT_RE = re.compile(r"^\s*MovementController:\s*(\S+)")
+_BEHAVIOR_RE = re.compile(r"^\s*BehaviorName:\s*(\S+)")
+_ATTACKABLE_RE = re.compile(r"AttackableTypes:\s*([^#]+)")
+_MISSION_RE = re.compile(r"^\s*Mission:\s*(\S+)")
+_HINT_KEYS = ("IsHunting", "IsScavenger")
+
+
+def _entity_blocks(lignes):
+    """[(nom, ligne 1-based, lignes du bloc)] des `{ +?Entity Name`."""
+    out, cur, prof = [], None, 0
+    for i, ln in enumerate(lignes):
+        s = ln.split("#", 1)[0]
+        m = _ENTITY_HEAD_RE.match(s)
+        if m and cur is None:
+            cur = [m.group(1), i + 1, [s]]
+            prof = s.count("{") - s.count("}")
+            if prof <= 0:
+                out.append(cur)
+                cur = None
+            continue
+        if cur is not None:
+            cur[2].append(s)
+            prof += s.count("{") - s.count("}")
+            if prof <= 0:
+                out.append(cur)
+                cur = None
+    return out
+
+
+def _child_at_depth(bloc):
+    """[(ligne, enfant ouvert)] pour situer une propriete dans un `Child`."""
+    pile, out = [], []
+    for ln in bloc:
+        m = re.match(r"\s*\{\s*Child\s+([A-Za-z0-9_]+)", ln)
+        if m:
+            pile.append(m.group(1))
+            out.append((ln, pile[-1]))
+            continue
+        out.append((ln, pile[-1] if pile else ""))
+        for ch in re.findall(r"\}", ln):
+            if pile:
+                pile.pop()
+    return out
+
+
+_ENGINE_BEHAVIORS = None
+
+
+def _engine_behaviors() -> set:
+    """Arbres de comportement reellement embarques par le client : chaines
+    `Behaviors/...` de `resources.assets` (source du resolveur du moteur).
+
+    Vecu 04/12 : un pool BAIConfig sur `Behaviors/Activities/AnimalMeleeAttack`
+    (le vrai chemin est `Actions/`) fait loguer « Behavior does not exists » a
+    chaque chargement de playfield. Set vide si le client n'est pas a
+    l'emplacement standard : le controle est alors ignore, jamais bloquant.
+    """
+    global _ENGINE_BEHAVIORS
+    if _ENGINE_BEHAVIORS is None:
+        asset = (Path(BASE_CONFIG).parent.parent / "Client" / "Empyrion_Data"
+                 / "resources.assets")
+        noms = set()
+        if asset.is_file():
+            import mmap
+            with open(asset, "rb") as f, mmap.mmap(
+                    f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+                noms = {m.decode("ascii", "ignore") for m in
+                        re.findall(rb"Behaviors/[A-Za-z0-9_/]+", mm)}
+        _ENGINE_BEHAVIORS = noms
+    return _ENGINE_BEHAVIORS
+
+
+def scan_ai_config(scenario: Path, behavior_names: set | None = None) -> list:
+    """[(genre, fichier, ligne, detail)] des cles IA que le moteur refuse ou
+    ignore en silence.
+
+    Valeurs verifiees dans le client 1.20 : registre `ToolboxOptions` pour
+    `AITask`/`AITarget`, `BAISensorTarget` (9 tokens), `BAIController` (4
+    mouvement), `ToolboxEventArgs` (3 `Mission`). Un `AITask-N` inconnu leve
+    « AI class not found! » (entite non initialisee) ; un trou dans la
+    numerotation coupe toutes les taches suivantes. Un arbre absent de
+    `resources.assets` (BAIConfig ou EClass) logue « Behavior does not
+    exists » ; `behavior_names` permet d'injecter le corpus en test.
+    """
+    root = Path(scenario)
+    out = []
+    connus = behavior_names if behavior_names is not None else _engine_behaviors()
+    conf = root / "Content" / "Configuration"
+    eclass = conf / "EClassConfig.ecf"
+    if eclass.is_file():
+        lignes = read_text_raw(eclass)[0].splitlines()
+        for nom, debut, bloc in _entity_blocks(lignes):
+            taches = {}
+            for k, ln in enumerate(bloc):
+                m = _AITASK_RE.match(ln)
+                if m:
+                    taches[int(m.group(1))] = m.group(2)
+                    if m.group(2) not in AI_TASKS:
+                        out.append(("ai_task_unknown", str(eclass.relative_to(root)),
+                                    debut + k, f"{nom}: AITask-{m.group(1)} {m.group(2)}"))
+                m = _AITARGET_RE.match(ln)
+                if m and m.group(2) not in AI_TARGETS:
+                    out.append(("ai_target_unknown", str(eclass.relative_to(root)),
+                                debut + k, f"{nom}: AITarget-{m.group(1)} {m.group(2)}"))
+                m = _MOVEMENT_RE.match(ln)
+                if m and m.group(1) not in AI_MOVEMENT:
+                    out.append(("ai_movement", str(eclass.relative_to(root)),
+                                debut + k, f"{nom}: {m.group(1)}"))
+                m = _ATTACKABLE_RE.search(ln)
+                if m:
+                    morts = [t.strip() for t in m.group(1).strip().strip('"').split(",")
+                             if t.strip() and t.strip() not in AI_ATTACKABLE]
+                    if morts:
+                        out.append(("ai_attackable", str(eclass.relative_to(root)),
+                                    debut + k, f"{nom}: {', '.join(morts)}"))
+            nums = sorted(taches)
+            if nums and nums != list(range(1, len(nums) + 1)):
+                out.append(("ai_task_gap", str(eclass.relative_to(root)),
+                            debut, f"{nom}: AITask {nums}"))
+            # IsHunting/IsScavenger lus dans le Child Hints uniquement
+            ctx = _child_at_depth(bloc)
+            for k, (ln, enfant) in enumerate(ctx):
+                for cle in _HINT_KEYS:
+                    if re.match(r"\s*" + cle + r"\s*:", ln) and enfant != "Hints":
+                        out.append(("ai_hint_level", str(eclass.relative_to(root)),
+                                    debut + k, f"{nom}: {cle} hors Hints"))
+    bai = conf / "BAIConfig.ecf"
+    if eclass.is_file() and bai.is_file():
+        pool = set(re.findall(r'(?m)^\s*Name:\s*"([^"]+)"',
+                              read_text_raw(bai)[0]))
+        vus, inconnus = set(), set()
+        for i, ln in enumerate(read_text_raw(eclass)[0].splitlines(), 1):
+            m = _BEHAVIOR_RE.match(ln)
+            if not m:
+                continue
+            if connus and m.group(1) not in connus and m.group(1) not in inconnus:
+                inconnus.add(m.group(1))
+                out.append(("ai_behavior_unknown",
+                            str(eclass.relative_to(root)), i, m.group(1)))
+            if m.group(1) not in pool and m.group(1) not in vus:
+                vus.add(m.group(1))
+                out.append(("ai_behavior_pool",
+                            str(bai.relative_to(root)), 0,
+                            m.group(1)))
+    if bai.is_file() and connus:
+        dans_pool = False
+        for i, ln in enumerate(read_text_raw(bai)[0].splitlines(), 1):
+            m = re.match(r"\s*\{\s*Element Name:\s*(\w+)", ln)
+            if m:
+                dans_pool = m.group(1) == "BehaviorPoolPreload"
+                continue
+            m = re.match(r'\s*Name:\s*"([^"]+)"', ln)
+            if dans_pool and m and m.group(1) not in connus:
+                out.append(("ai_behavior_unknown", str(bai.relative_to(root)),
+                            i, m.group(1)))
+    for path in sorted((root / "Playfields").glob("*/*.yaml")):
+        if path.name not in ("playfield_static.yaml", "playfield_dynamic.yaml",
+                             "space_dynamic.yaml", "playfield.yaml"):
+            continue                  # _old / _debug / backups : non charges
+        bloc = None
+        for i, ln in enumerate(read_text_raw(path)[0].splitlines(), 1):
+            if ln.lstrip().startswith("#"):
+                continue
+            if bloc is not None:
+                if ln.strip() and len(ln) - len(ln.lstrip()) <= bloc:
+                    bloc = None
+                else:
+                    continue          # contenu d'un `Description: |`
+            entete = re.match(r"^(\s*)[A-Za-z_]+:\s*[|>]", ln)
+            if entete:
+                bloc = len(entete.group(1))
+                continue
+            m = _MISSION_RE.match(ln)
+            if m and m.group(1) not in AI_MISSIONS:
+                out.append(("ai_mission", str(path.relative_to(root)), i,
+                            m.group(1)))
+    return out
+
+
+def scan_poi_group_blueprints(scenario: Path) -> list:
+    """[(fichier, ligne, groupe, prefab)] des `BlueprintFileNames` d'un
+    `_PoiGroupsConfig.yaml` dont le .epb manque OU dont l'en-tete n'a pas de
+    nom interne : le moteur logue « Blueprint with filename 'X' not found!
+    Referenced in _PoiGroupsConfig.yaml » et ignore le groupe.
+
+    Vecu 03/12 : `BA_EmptyPlane.epb` existe mais son en-tete `Name` est vide
+    (prefab legacy) — le jeu refuse de l'indexer comme blueprint.
+    """
+    from core.epb_blueprint import read_header
+
+    root = Path(scenario)
+    out = []
+    for cfg in (root / "Prefabs").glob("_PoiGroupsConfig*.yaml"):
+        groupe = None
+        for i, ligne in enumerate(read_text_raw(cfg)[0].splitlines(), 1):
+            if ligne.lstrip().startswith("#"):
+                continue
+            m = re.match(r"^\s*-\s*GroupName:\s*(\S+)", ligne)
+            if m:
+                groupe = m.group(1)
+            m = re.search(r"BlueprintFileNames:\s*\[([^\]]*)\]", ligne)
+            if not (m and groupe):
+                continue
+            for jeton in m.group(1).split(","):
+                nom = jeton.strip().strip("'\"")
+                if not nom:
+                    continue
+                epb = root / "Prefabs" / (nom + ".epb")
+                entete = read_header(epb) if epb.is_file() else None
+                if not entete or not entete[0]:
+                    out.append((str(cfg.relative_to(root)), i, groupe, nom))
     return out

@@ -79,11 +79,22 @@ def scenario(tmp_path):
     extras = tmp_path / 'Extras'
     extras.mkdir()
     (extras / 'Localization.csv').write_text(LOC, encoding='utf-8')
+    # capacite exigee par regen() : le bundle custom des consoles Frontier
+    bundles = tmp_path / 'SharedData' / 'Content' / 'Bundles'
+    bundles.mkdir(parents=True)
+    (bundles / 'modelsFrontier').write_bytes(b'')
     return tmp_path
 
 
 def _read(root, rel):
     return (root / rel).read_text(encoding='utf-8')
+
+
+def test_regen_requires_frontier_bundle(tmp_path):
+    """Vecu 03/12 : licences, icones et consoles `Frontier_*` n'ont de sens
+    que dans le scenario qui embarque le bundle custom -> refus explicite."""
+    with pytest.raises(RuntimeError, match='modelsFrontier'):
+        regen(tmp_path)
 
 
 BLOCKS_TRADER = """# BlocksConfig

@@ -26,6 +26,18 @@ systeme de securite qui preserve tes scenarios d'origine.
 Documentation complete : `wiki_app_fr.md` (ou `wiki_app_en.md`), consultables
 aussi depuis le menu Aide de l'application.
 
+> **Nouveautes 2.10.0 — equilibrage par famille et synchro production guidee** :
+> chaque regle d'equilibrage accepte desormais **une valeur par famille**
+> (bouton « Familles… », **« Tout » en premiere ligne**), et deux politiques
+> s'ajoutent : **« Plancher a »** (remonte les valeurs sous le seuil) et
+> **« Fixer a »** (impose la valeur) — « Plafonner a » ne pouvait que baisser,
+> ce qui faisait croire a une panne. L'apercu se vide des qu'un reglage
+> change. La **synchronisation vers la production** explique le dossier cible,
+> **detecte l'ID Workshop** d'un dossier renomme `<nom>__<ID>`, verifie que
+> c'est bien un scenario et **avertit de ne pas s'abonner a son propre item** ;
+> le dossier `docs/` local n'est plus synchronise. Controles pre-lancement
+> renforces (arbre technologique, schema PDA) et libelles i18n corriges.
+
 > **Nouveautes 2.9.0 — deux pieges de plus refuses avant le lancement** :
 > un `param1` decimal dans un **LootGroup** (syntaxe de conteneur recopiee)
 > est desormais une **erreur** du controle pre-lancement — le chargeur
@@ -208,8 +220,11 @@ aussi depuis le menu Aide de l'application.
   reapprovisionnement, vente automatique du container VENTE avec facture
   paginee sur T2/T3) et **console d'atelier** (affichage LCD des coffres, tri
   par sous-categorie, approvisionnement des fabricateurs avec coffre
-  memorise). Fusion idempotente : les editions manuelles hors sections
-  generees sont preservees
+  memorise, **demontage de structure** en blocs ou en ressources a 100 % avec
+  progression visible, et **outils rapides** : transfert entre coffres ou
+  structures, stats du vaisseau, radar, ambiance lumineuse et vidage TRASH).
+  Fusion idempotente : les editions manuelles hors sections generees sont
+  preservees
 
 #### Equilibrage et prix marche
 - **Equilibrage du scenario** : regles par propriete (MaxCount, CPUIn,
@@ -260,7 +275,10 @@ Un bouton, une reponse : **le jeu va-t-il charger ton scenario ?**
 - **Hygiène des configs** : blocs ouverts et fermes sur la meme ligne,
   `HitPoints` sans `type: int` (valeur ignoree en silence), entrees de
   conteneur hors plage, type de bloc etranger au fichier (`IndexOutOfRange`
-  puis crash), `UnlockLevel` au-dela du cap joueur
+  puis crash), `UnlockLevel` au-dela du cap joueur, accolades desequilibrees
+  (fichier entier ignore), arbre de comportement absent du client
+  (BAIConfig/EClass), variante avec sa propre recette, plage
+  `SpawnPOINear` inversee, plus de 9 niveaux d'arbre technologique
 - **Dialogues et ECF** : appels de fonctions nus, cles dupliquees, etats ou
   fonctions manquants, blocs non refermes, valeurs ECF coupees
 - **PDA, secteurs, POI** : activations sans cible, cles de niveau tache,
@@ -386,6 +404,17 @@ its own), and a safety system that preserves your original scenarios.
 
 Full documentation: `wiki_app_en.md` (or `wiki_app_fr.md`), also available
 from the application's Help menu.
+
+> **What's new in 2.10.0 — per-family balancing and a guided production sync**:
+> every balancing rule now accepts **a value per family** ("Families…" button,
+> **"All" on the first row**), and two policies are added: **"Floor to"**
+> (raises values below the threshold) and **"Set to"** (imposes the value) —
+> "Clamp to" could only lower, which looked like a bug. The preview clears as
+> soon as a setting changes. The **production sync** explains the target
+> folder, **detects the Workshop ID** of a renamed folder `<name>__<ID>`,
+> checks it is a scenario and **warns against subscribing to your own item**;
+> the local `docs/` folder is no longer synced. Stronger pre-launch checks
+> (tech tree, PDA schema) and fixed i18n labels.
 
 > **What's new in 2.9.0 — two more traps refused before launch**:
 > a decimal `param1` in a **LootGroup** (container syntax copied over) is now
@@ -559,8 +588,11 @@ from the application's Help menu.
   consoles** (one licence per trader, trader stock, restock, automatic sale of
   the SALE container with a paginated invoice on T2/T3) and a **workshop
   console** (container contents on LCD screens, sorting by sub-category,
-  feeding constructors from a memorised chest). Idempotent merge: manual
-  edits outside generated sections are preserved
+  feeding constructors from a memorised chest, **structure dismantling** into
+  blocks or resources at 100 % with visible progress, and **quick tools**:
+  transfer between chests or structures, ship stats, radar, lighting mood and
+  TRASH emptying). Idempotent merge: manual edits outside generated sections
+  are preserved
 
 #### Balancing and market prices
 - **Scenario balancing**: rules per property (MaxCount, CPUIn, HitPoints,
@@ -609,7 +641,10 @@ One button, one answer: **is the game going to load your scenario?**
 - **Config hygiene**: blocks opened and closed on the same line, `HitPoints`
   without `type: int` (silently ignored value), container entries past the
   index limit, a block type foreign to its file (`IndexOutOfRange` then
-  crash), `UnlockLevel` beyond the player cap
+  crash), `UnlockLevel` beyond the player cap, unbalanced braces (the whole
+  file is ignored), a behaviour tree missing from the client
+  (BAIConfig/EClass), a variant with its own recipe, an inverted
+  `SpawnPOINear` range, more than 9 tech-tree levels
 - **Dialogues and ECF**: bare function calls, duplicate keys, missing states
   or functions, unclosed blocks, truncated ECF values
 - **PDA, sectors, POIs**: activations with no target, task-level keys, galaxy

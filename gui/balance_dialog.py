@@ -24,11 +24,12 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (QAbstractItemView, QComboBox, QDialog,
                              QHBoxLayout, QLabel, QPushButton,
                              QDoubleSpinBox, QStyledItemDelegate,
-                             QTreeWidget, QTreeWidgetItem, QVBoxLayout)
+                             QTableWidget, QTableWidgetItem, QTreeWidget,
+                             QTreeWidgetItem, QVBoxLayout)
 
-from core.balance_rules import (POLICIES, RULE_CATALOG, BalanceConfig,
-                                apply_proposals, load_inventory,
-                                propose_changes)
+from core.balance_rules import (FAMILLES, POLICIES, RULE_CATALOG, TOUT,
+                                BalanceConfig, apply_proposals,
+                                load_inventory, propose_changes)
 from core.i18n import t
 from gui.module_info import add_info_button
 from gui.window_geometry import track
@@ -44,6 +45,98 @@ class _NewValueDelegate(QStyledItemDelegate):
         if index.column() != COL_NEW:
             return None
         return super().createEditor(parent, option, index)
+
+
+class _FamillesDialog(QDialog):
+    """Valeurs par famille d'une regle : « Tout » en PREMIERE ligne (une
+    seule valeur pour tous), puis une case par famille. Cocher « Tout »
+    desactive les autres lignes — on n'a jamais a cocher 15 familles."""
+
+    def __init__(self, rule: str, valeurs: dict, defaut: float, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(t("balance.families_title", rule=rule))
+        self.resize(420, 520)
+        self.rule = rule
+        self._defaut = defaut
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel(t("balance.families_help", rule=rule)))
+        self.table = QTableWidget(len(FAMILLES) + 1, 2)
+        self.table.setHorizontalHeaderLabels(
+            [t("balance.col_family"), t("balance.col_value")])
+        self.table.verticalHeader().setVisible(False)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setColumnWidth(0, 240)
+        self._spins = {}
+        lignes = [(TOUT, t("balance.all_families"))] + [
+            (f, f) for f in FAMILLES]
+        for i, (cle, libelle) in enumerate(lignes):
+            case = QTableWidgetItem(libelle)
+            case.setFlags(Qt.ItemFlag.ItemIsUserCheckable
+                          | Qt.ItemFlag.ItemIsEnabled)
+            actif = cle in valeurs or (not valeurs and cle == TOUT)
+            case.setCheckState(Qt.CheckState.Checked if actif
+                               else Qt.CheckState.Unchecked)
+            self.table.setItem(i, 0, case)
+            spin = QDoubleSpinBox()
+            spin.setDecimals(2)
+            spin.setGroupSeparatorShown(True)
+            spin.setMaximum(1_000_000_000)
+            spin.setValue(float(valeurs.get(cle, defaut)))
+            spin.setEnabled(actif)
+            self._spins[cle] = spin
+            self.table.setCellWidget(i, 1, spin)
+        self.table.item(0, 0).setCheckState(
+            Qt.CheckState.Checked if not valeurs
+            or TOUT in valeurs else Qt.CheckState.Unchecked)
+        self._maj = False
+        self.table.itemChanged.connect(self._sur_case)
+        lay.addWidget(self.table, 1)
+        btn = QPushButton(t("balance.families_ok"))
+        btn.setObjectName("primaryButton")
+        btn.clicked.connect(self._ok)
+        lay.addWidget(btn)
+        self._sur_case(self.table.item(0, 0))
+
+    def _sur_case(self, item):
+        if item is None or item.column() != 0 or self._maj:
+            return
+        self._maj = True
+        try:
+            self._appliquer_cases()
+        finally:
+            self._maj = False
+
+    def _appliquer_cases(self):
+        tout = self.table.item(0, 0).checkState() == Qt.CheckState.Checked
+        for i in range(1, self.table.rowCount()):
+            it = self.table.item(i, 0)
+            if tout:
+                it.setCheckState(Qt.CheckState.Unchecked)
+            it.setFlags(Qt.ItemFlag.ItemIsUserCheckable
+                        | Qt.ItemFlag.ItemIsEnabled if not tout
+                        else Qt.ItemFlag.ItemIsEnabled)
+            spin = self.table.cellWidget(i, 1)
+            if spin is not None:
+                spin.setEnabled(not tout and
+                                it.checkState() == Qt.CheckState.Checked)
+        self._spins[TOUT].setEnabled(tout)
+
+    def resultat(self) -> tuple:
+        """(valeur globale, exceptions par famille). La valeur globale reste
+        celle de la LIGNE de la regle : la memoriser ici aussi la faisait
+        ecraser ensuite un 50 000 tape dans la ligne (vecu 05/12 : apercu a
+        1000 alors que la ligne affichait 50 000)."""
+        tout = self._spins[TOUT].value()
+        if self.table.item(0, 0).checkState() == Qt.CheckState.Checked:
+            return tout, {}
+        out = {}
+        for i, fam in enumerate(FAMILLES, start=1):
+            if self.table.item(i, 0).checkState() == Qt.CheckState.Checked:
+                out[fam] = self._spins[fam].value()
+        return tout, out
+
+    def _ok(self):
+        self.accept()
 
 
 class BalanceDialog(QDialog):
@@ -87,6 +180,8 @@ class BalanceDialog(QDialog):
         form.setSpacing(2)
         self._rule_policies = {}
         self._rule_values = {}
+        self._rule_familles = {}
+        self._rule_fam_labels = {}
         current_group = None
         for spec in RULE_CATALOG:
             if spec.group != current_group:
@@ -110,8 +205,22 @@ class BalanceDialog(QDialog):
             spin.setValue(spec.plafond)
             sync = self._make_rule_sync(spec, combo, spin)
             combo.currentIndexChanged.connect(sync)
+            # changer un reglage apres l'analyse rend l'apercu PERIME :
+            # on le vide plutot que de laisser croire que rien ne marche
+            combo.currentIndexChanged.connect(self._sur_regle_changee)
+            spin.valueChanged.connect(self._sur_regle_changee)
             sync()
             rrow.addWidget(spin)
+            btn_fam = QPushButton(t("balance.families_btn"))
+            btn_fam.setToolTip(t("balance.families_tip"))
+            btn_fam.clicked.connect(
+                lambda _=False, r=spec.key: self._ouvrir_familles(r))
+            rrow.addWidget(btn_fam)
+            lbl_fam = QLabel(t("balance.all_families"))
+            lbl_fam.setMinimumWidth(90)
+            rrow.addWidget(lbl_fam)
+            self._rule_familles[spec.key] = {}
+            self._rule_fam_labels[spec.key] = lbl_fam
             form.addLayout(rrow)
             self._rule_policies[spec.key] = combo
             self._rule_values[spec.key] = spin
@@ -159,12 +268,42 @@ class BalanceDialog(QDialog):
         sa valeur est reinitialisee a un defaut sensible au changement."""
         def sync(*_args):
             pol = combo.currentData()
-            spin.setEnabled(pol in ("plafond", "pourcentage"))
-            if pol == "plafond":
-                spin.setValue(spec.plafond)
-            elif pol == "pourcentage":
-                spin.setValue(100.0)
+            pol_val = ("plafond", "pourcentage", "plancher", "fixer")
+            spin.setEnabled(pol in pol_val)
+            # Ne PAS ecraser une valeur tapee en changeant de politique : on
+            # ne remet le defaut que si la case porte encore le repere de
+            # l'autre monde (100 = pourcentage, 0 = vide). Vecu 05/12 : taper
+            # 50 000 puis choisir « Fixer a » ramenait la case a 1 000.
+            if pol == "pourcentage":
+                if spin.value() != 100.0:
+                    spin.setValue(100.0)
+            elif pol in ("plafond", "plancher", "fixer"):
+                if spin.value() in (0.0, 100.0):
+                    spin.setValue(spec.plafond)
         return sync
+
+    def _ouvrir_familles(self, rule: str):
+        """Valeurs par famille : « Tout » en tete, puis une case par famille."""
+        dlg = _FamillesDialog(rule, self._rule_familles.get(rule, {}),
+                              self._rule_values[rule].value(), self)
+        if not dlg.exec():
+            return
+        tout, choix = dlg.resultat()
+        spin = self._rule_values[rule]
+        if abs(spin.value() - tout) > 1e-9:
+            spin.setValue(tout)          # la ligne porte la valeur globale
+        self._rule_familles[rule] = choix
+        self._rule_fam_labels[rule].setText(
+            t("balance.all_families") if not choix
+            else t("balance.families_count", n=len(choix)))
+        self._sur_regle_changee()
+
+    def _sur_regle_changee(self, *_args):
+        if self.tree.topLevelItemCount():
+            self.tree.clear()
+            self._proposals = []
+            self.btn_apply.setEnabled(False)
+            self.status_label.setText(t("balance.stale"))
 
     def _apply_preset(self, index: int):
         if index == 1:                       # retour aux valeurs vanille
@@ -177,6 +316,7 @@ class BalanceDialog(QDialog):
             cfg.policies[rule] = combo.currentData()
             cfg.plafonds[rule] = self._rule_values[rule].value()
             cfg.pourcentages[rule] = self._rule_values[rule].value()
+            cfg.cibles[rule] = dict(self._rule_familles.get(rule) or {})
         return cfg
 
     # ------------------------------------------------------------- analyse

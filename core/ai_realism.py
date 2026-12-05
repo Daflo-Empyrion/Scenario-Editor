@@ -92,7 +92,7 @@ BAI_ACTIVITIES = [
     ("Behaviors/Activities/HumanoidStationary", 15),
     ("Behaviors/Activities/HumanoidPatrolLifeCycle", 30),
     ("Behaviors/Activities/HumanoidMeleeAttack", 15),
-    ("Behaviors/Activities/AnimalMeleeAttack", 15),
+    ("Behaviors/Actions/AnimalMeleeAttack", 15),
     ("Behaviors/Activities/AnimalOtyughAttack", 5),
     ("Behaviors/Activities/AnimalAttackCreepy", 5),
     ("Behaviors/Activities/CirclingMeleeAttack", 5),
@@ -235,11 +235,35 @@ AQUATIC_GROUPS = ["Slimes", "SlimesWhite", "Otyughs", "MegalonopsesBrown",
                   "MegalonopsesGrey", "LizardMuleHerd"]
 WET_BIOMES = ("swamp", "marsh", "ocean", "lake", "water", "oasis", "river")
 
+# Perception de groupe (03/12/2026) : le moteur partage les niveaux
+# d'alerte entre amis via `FriendAlertRadius`/`FriendAlertProbability`
+# (defaut 0 = AUCUN partage) ; la peur se propage via FearSensor, et
+# `HideSensor.AlertMitigationFactor` rend les embusques plus durs a reperer.
+FRIEND_ALERT = {"sentry": ("25", "0.7"), "scout": ("30", "0.8"),
+                "ambush": ("15", "0.5"), "tank": ("20", "0.6")}
+PREY_FEAR = {"MaxFear": "50", "FearFromEnemy": "20",
+             "FearFromFriendDeath": "20", "MaxFriendDistance": "25",
+             "FearDrop": "8"}
+AMBUSH_HIDE = {"AlertMitigationFactor": "0.6"}
+FIGHT_HINTS = {
+    "sentry": {"AttackWaitAfterAttack": "2", "AttackMaxCount": "3"},
+    "scout": {"AttackWaitAfterAttack": "1"},
+    "ambush": {"AttackWaitAfterAttack": "4", "AttackRoarBeforeAttack": "1"},
+    "tank": {"AttackWaitAfterAttack": "3"},
+}
+
 REPUTATION_FIX = {
     # valeurs des lignes vanilla COMMENTÉES dans DefReputation.ecf lui-même
     "StructSpawnedInTerritory": ' -1000,  -300,   -400,    -500,  -1000,      0,      -100, -1000,   -800,    -500,  -800,    -400,    -1000,   -500,  -1500,        -1000,   -500',
     "StructStayInTerritory": '  -25,   -50,       0,     -50,    -75,      0,       -25,  -25,     -25,     -25,   -25,     -25,     -25,    -25,    -25,           -30,    -30',
 }
+# Les vecteurs ci-dessus sont positionnels : ils ne valent que si l'`Order:`
+# du bloc est exactement cette liste. Un scenario qui la reordonne ou la
+# raccourcit recevrait les valeurs sur les mauvaises factions.
+REPUTATION_ORDER = ("Zirax", "Talon", "Polaris", "Pirates", "Trader",
+                    "Colonists", "Xenu", "Rados", "Epsilon", "Ghyst",
+                    "Serdu", "Abyssal", "Tesch", "Farr", "Wastelanders",
+                    "ARC", "Eden_Defender")
 
 
 # ---------------------------------------------------------------------------
@@ -495,12 +519,22 @@ def static_playfields(scenario: Path):
 
 def pass_vessel_mapping(scenario: Path, apply: bool = False, store=None) -> dict:
     rep = {"pass": "vessel_mapping", "files": 0, "edits": 0, "details": []}
+    # une cible dont le .epb manque dans CE scenario ne doit pas etre ecrite :
+    # le playfield citerait un prefab absent (vecu 03/12 : les 4 cibles de
+    # VESSEL_MAPPING viennent de RE2-FR et n'existent pas dans Frontier-FR).
+    prefabs = {p.stem for p in (scenario / "Prefabs").glob("*.epb")}
+    mapping = {old: new for old, new in VESSEL_MAPPING.items() if new in prefabs}
+    ignores = sorted(f"{o}->{n}" for o, n in VESSEL_MAPPING.items()
+                     if n not in prefabs)
+    if ignores:
+        rep["details"].append("mappings ignores (prefab cible absent) : "
+                              + ", ".join(ignores))
     for pf in sorted((scenario / "Playfields").glob("*/*.yaml")):
         if pf.name not in ("playfield_static.yaml", "space_dynamic.yaml"):
             continue
         text, eol = read_text_raw(pf)
         n = 0
-        for old, new in VESSEL_MAPPING.items():
+        for old, new in mapping.items():
             pat = re.compile(rf"(?m)^(\s*-\s*Name:\s*){re.escape(old)}(\s*)$")
             text, k = pat.subn(rf"\g<1>{new}\g<2>", text)
             n += k
@@ -518,8 +552,34 @@ def pass_vessel_mapping(scenario: Path, apply: bool = False, store=None) -> dict
 def pass_baiconfig(scenario: Path, apply: bool = False, store=None) -> dict:
     rep = {"pass": "baiconfig", "files": 0, "edits": 0, "details": []}
     target = scenario / "Content" / "Configuration" / "BAIConfig.ecf"
+    eclass = scenario / "Content" / "Configuration" / "EClassConfig.ecf"
+    wanted = list(BAI_TREES) + list(BAI_ACTIVITIES)
+    if eclass.is_file():
+        # arbres réellement portés par une entité : un arbre absent du pool
+        # n'est chargé qu'au premier spawn (hitch) — voire jamais.
+        uses = sorted(set(re.findall(
+            r"(?m)^\s*BehaviorName:\s*(\S+)", read_text_raw(eclass)[0])))
+        connus = {n for n, _c in wanted}
+        wanted += [(n, 5) for n in uses if n not in connus]
     if target.exists():
-        rep["details"].append("existe déjà — rien à faire")
+        texte, eol = read_text_raw(target)
+        pool = set(re.findall(r'(?m)^\s*Name:\s*"([^"]+)"', texte))
+        manquants = [(n, c) for n, c in wanted if n not in pool]
+        if not manquants:
+            rep["details"].append("existe déjà — pools complets")
+            return rep
+        ajout = "".join("\n{ Element Name: BehaviorPoolPreload\n"
+                        f'  Name: "{n}"\n  Count: {c}\n}}\n'
+                        for n, c in manquants)
+        rep["files"] = 1
+        rep["edits"] = len(manquants)
+        rep["details"].append(f"{len(manquants)} pool(s) ajoute(s) : "
+                              + ", ".join(n for n, _c in manquants[:4])
+                              + (" ..." if len(manquants) > 4 else ""))
+        if apply:
+            if store:
+                store.snapshot(target)
+            write_text_raw(target, texte.rstrip("\n") + "\n" + ajout, eol)
         return rep
     parts = [
         "// Pools de behavior trees precharges (genere par ai_realism le "
@@ -574,6 +634,12 @@ def _make_tier_mutator(tier: str):
             for item in seq_children(rnd) if rnd else []:
                 bases = [item] if item.key is not None else seq_children(item)
                 for e in bases:
+                    # Nos POI de conflit alliES et les POI `Faction: None`
+                    # sont a 0 PAR DESIGN (vecu 03/12 : 152 faux positifs).
+                    grp = item_val(e, "GroupName") or ""
+                    fac = (item_val(e, "Faction") or "").strip()
+                    if grp.startswith("Conflict") or fac.strip('"') == "None":
+                        continue
                     if dp is not None:
                         c = find_child(e, "DroneProb")
                         if c is not None and c.value.strip() in ("0", "0.0"):
@@ -749,7 +815,9 @@ def pass_behaviors(scenario: Path, apply: bool = False, store=None) -> dict:
             total += k
     for ent in SCAVENGER_ADD:
         if ent in entity_spans(new_text) and "IsScavenger" not in body_of(ent):
-            new_text, k = add_entity_lines(new_text, ent, ["IsScavenger: True"],
+            # 100 (entier), forme de la vanille : `True` est une valeur d'un
+            # autre type, ignoree par le chargeur (controle des formes).
+            new_text, k = add_entity_lines(new_text, ent, ["IsScavenger: 100"],
                                            child="Hints", child_comment="charogne")
             total += k
     for ent in SFX_SENSE:
@@ -796,24 +864,108 @@ def pass_behaviors(scenario: Path, apply: bool = False, store=None) -> dict:
     return rep
 
 
+def pass_perception(scenario: Path, apply: bool = False, store=None) -> dict:
+    """P1.7 (03/12) : alerte partagee, peur des proies, embuscade, rythme.
+
+    Leves sur le client 1.20 : `FriendAlertRadius`/`Probability` (defaut 0 =
+    aucune propagation), `FearSensor` (absent des proies), `HideSensor`
+    (`AlertMitigationFactor`), et les Hints `AttackWaitAfterAttack`/
+    `AttackMaxCount`/`AttackRoarBeforeAttack` lus par les arbres."""
+    rep = {"pass": "perception", "files": 0, "edits": 0, "details": []}
+    path = scenario / "Content" / "Configuration" / "EClassConfig.ecf"
+    text, eol = read_text_raw(path)
+    new_text = text
+    total = 0
+    details = []
+
+    def body(ent):
+        spans = entity_spans(new_text)
+        return new_text[spans[ent][0]:spans[ent][1]] if ent in spans else ""
+
+    for ent, arch in (list(ARCHETYPE_TEMPLATES.items())
+                      + list(ARCHETYPE_ENTITIES.items())):
+        if ent not in entity_spans(new_text):
+            continue
+        n = 0
+        corps = body(ent)
+        if arch in FRIEND_ALERT and "Child AlertSensor" in corps:
+            rad, prob = FRIEND_ALERT[arch]
+            lignes = []
+            if "FriendAlertRadius" not in corps:
+                lignes.append(f"FriendAlertRadius: {rad}")
+            if "FriendAlertProbability" not in corps:
+                lignes.append(f"FriendAlertProbability: {prob}")
+            if lignes:
+                new_text, k = add_entity_lines(new_text, ent, lignes,
+                                               child="AlertSensor")
+                n += k
+        if arch == "prey" and "Child FearSensor" not in corps:
+            new_text, k = add_entity_lines(
+                new_text, ent,
+                [f"{c}: {v}" for c, v in PREY_FEAR.items()],
+                child="FearSensor")
+            n += k
+        if arch == "ambush" and "Child HideSensor" not in corps:
+            new_text, k = add_entity_lines(
+                new_text, ent,
+                [f"{c}: {v}" for c, v in AMBUSH_HIDE.items()],
+                child="HideSensor")
+            n += k
+        for cle, val in FIGHT_HINTS.get(arch, {}).items():
+            if cle not in corps:
+                new_text, k = add_entity_lines(new_text, ent, [f"{cle}: {val}"],
+                                               child="Hints")
+                n += k
+        if n:
+            details.append(f"{ent}={arch}:{n}")
+            total += n
+
+    rep["edits"] = total
+    rep["details"] = details
+    if total:
+        rep["files"] = 1
+        if apply:
+            if store:
+                store.snapshot(path)
+            write_text_raw(path, new_text, eol)
+    return rep
+
+
 def pass_faction_groups(scenario: Path, apply: bool = False, store=None) -> dict:
     """P3.1/P3.2 : nouveaux groupes (patrouilles + hardes Few) dans
     EGroupsConfig + références dans les playfields cibles."""
     rep = {"pass": "faction_groups", "files": 0, "edits": 0, "details": []}
     groups_path = scenario / "Content" / "Configuration" / "EGroupsConfig.ecf"
+    eclass_path = scenario / "Content" / "Configuration" / "EClassConfig.ecf"
+    # NEW_GROUPS cite des classes de RE2-FR (Eden_*, DroneHover*) absentes
+    # d'autres scenarios : un membre inconnu d'EClassConfig fait planter le
+    # chargement (« Missing entity class ... in entity groups », vecu 03/12).
+    classes = (set(re.findall(r"\{\s*\+?Entity Name:\s*([A-Za-z0-9_]+)",
+                              read_text_raw(eclass_path)[0]))
+               if eclass_path.is_file() else set())
     text, eol_groups = read_text_raw(groups_path)
     existing = set(re.findall(r"\{ \+?E?Group Name:\s*(\w+)", text))
     new_text = text
     added = []
+    usable = set()
+    skipped = []
     for name, members in NEW_GROUPS.items():
+        valid = {ent: rng for ent, rng in members.items() if ent in classes}
+        if not valid:
+            skipped.append(name)
+            continue
+        usable.add(name)
         if name in existing:
             continue
         block = "{ EGroup Name: " + name + "\n"
-        for ent, rng in members.items():
+        for ent, rng in valid.items():
             block += f"  {ent}: {rng}\n"
         block += "}\n\n"
         new_text += block
         added.append(name)
+    if skipped:
+        rep["details"].append("EGroups non ecrits (classes absentes de "
+                              "EClassConfig) : " + ", ".join(skipped))
     if added:
         rep["edits"] += len(added)
         rep["details"].append("EGroups + " + ", ".join(added))
@@ -859,6 +1011,8 @@ def pass_faction_groups(scenario: Path, apply: bool = False, store=None) -> dict
         return mut
 
     for group, spec in GROUP_REFERENCES.items():
+        if group not in usable:
+            continue          # groupe non ecrit : pas de reference orpheline
         for pfname in spec["playfields"]:
             pf = scenario / "Playfields" / pfname / "playfield_static.yaml"
             if not pf.exists():
@@ -981,6 +1135,13 @@ def pass_reputation(scenario: Path, apply: bool = False, store=None) -> dict:
     end = text.find(chr(10) + "}", mb.end())
     end = len(text) if end == -1 else end + 2
     head, block, tail = text[:mb.start()], text[mb.start():end], text[end:]
+    mo = re.search(r'(?m)^[ \t]*Order:[ \t]*"([^"]*)"', block)
+    ordre = tuple(x.strip() for x in mo.group(1).split(",")) if mo else ()
+    if ordre != REPUTATION_ORDER:
+        rep["details"].append(
+            "ordre des factions different de la table — saute (les vecteurs "
+            "positionnels ecriraient sur les mauvaises factions)")
+        return rep
     new_text = block
     n = 0
     for action, vector in REPUTATION_FIX.items():
@@ -1047,6 +1208,10 @@ def run_audit(scenario: Path) -> list:
                 for item in seq_children(rnd) if rnd else []:
                     bases = [item] if item.key is not None else seq_children(item)
                     for e in bases:
+                        grp = item_val(e, "GroupName") or ""
+                        fac = (item_val(e, "Faction") or "").strip()
+                        if grp.startswith("Conflict") or fac.strip('"') == "None":
+                            break
                         c = find_child(e, "DroneProb")
                         if c is not None and c.value.strip() in ("0", "0.0"):
                             n_zero_high += 1
@@ -1078,6 +1243,7 @@ ALL_PASSES = {
     "repop": pass_repop,
     "archetypes": pass_archetypes,
     "behaviors": pass_behaviors,
+    "perception": pass_perception,
     "faction_groups": pass_faction_groups,
     "space_missions": pass_space_missions,
     "aquatic": pass_aquatic,

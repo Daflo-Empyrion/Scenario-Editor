@@ -323,3 +323,19 @@ def test_focus_out_without_edition_does_not_rescan(qapp, trio, monkeypatch):
     dlg.target_edit.setText(str(vanilla / "autre"))
     dlg._scan_if_changed()               # texte different : re-scan
     assert len(scans) == 1
+
+
+def test_docs_locaux_jamais_synchronises(tmp_path):
+    """Vecu 05/12 : le dialogue de synchro proposait d'envoyer docs/
+    (notes internes, presentation Workshop) vers la production — donc dans
+    l'item Workshop. Seuls les fichiers du scenario voyagent."""
+    from gui.modified_files_dialog import list_changed_files
+    dev, prod = tmp_path / "dev", tmp_path / "prod"
+    (dev / "docs").mkdir(parents=True)
+    (dev / "Content").mkdir()
+    (prod / "Content").mkdir(parents=True)
+    (dev / "docs" / "notes.md").write_text("interne", encoding="utf-8")
+    (dev / "Content" / "BlocksConfig.ecf").write_text("x", encoding="utf-8")
+    noms = {p.name for p, _ in list_changed_files(dev, prod)}
+    assert "notes.md" not in noms
+    assert "BlocksConfig.ecf" in noms
