@@ -12,11 +12,21 @@ titre et le corps du brouillon GitHub. Ecrire l'entree AVANT de taguer.
 
 *Correctif CI : tests de conflit indépendants du poste*
 
-- Les tests de la passe de conflit ne dépendent plus des prefabs du jeu
-  installé : les prefabs de patrouilleurs sont créés dans le scénario de
-  test. Sans jeu installé (CI), le code les considérait comme absents et
-  huit écritures manquaient — la suite échouait alors qu'elle passait sur un
-  poste de développement. Aucun changement de comportement du produit.
+### Intégration continue
+
+- Le job `tests` de la CI échouait sur `tests/test_conflict_warfare.py`
+  alors que la suite passait sur un poste de développement : la passe de
+  conflit ne retient que les patrouilleurs dont le prefab **existe**, et ces
+  prefabs étaient trouvés dans l'installation du jeu — absente sur la CI.
+  Huit écritures manquaient donc et les compteurs attendus ne tombaient
+  plus juste.
+
+### Tests
+
+- Les prefabs de patrouilleurs sont désormais créés dans le scénario
+  synthétique des tests : le résultat ne dépend plus du poste. Vérifié en
+  simulant l'absence d'installation du jeu (58/58). Aucun changement de
+  comportement du produit.
 
 ## [2.10.0] — 2026-12-05
 
