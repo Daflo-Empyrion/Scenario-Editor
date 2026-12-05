@@ -8,6 +8,16 @@ Depuis la **2.6.0**, l'entree du CHANGELOG est la source des notes de
 release : le pipeline l'extrait (`tools/changelog_excerpt.py`) pour remplir le
 titre et le corps du brouillon GitHub. Ecrire l'entree AVANT de taguer.
 
+## [2.10.1] — 2026-12-05
+
+*Correctif CI : tests de conflit indépendants du poste*
+
+- Les tests de la passe de conflit ne dépendent plus des prefabs du jeu
+  installé : les prefabs de patrouilleurs sont créés dans le scénario de
+  test. Sans jeu installé (CI), le code les considérait comme absents et
+  huit écritures manquaient — la suite échouait alors qu'elle passait sur un
+  poste de développement. Aucun changement de comportement du produit.
+
 ## [2.10.0] — 2026-12-05
 
 *Équilibrage par famille, synchro production guidée, contrôles renforcés*

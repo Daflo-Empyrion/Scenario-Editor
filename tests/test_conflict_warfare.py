@@ -2,7 +2,8 @@
 import re
 import tempfile
 
-from core.conflict_warfare import _POOL_PREFABS, pass_faction_conflict
+from core.conflict_warfare import (_POOL_PREFABS, _active_vessels,
+                                   pass_faction_conflict)
 
 # Deux ancres natives déclarées (Zirax, Pirates) + le reste en pools : les
 # deux chemins du roster sont couverts par tous les tests.
@@ -65,6 +66,11 @@ def _make_scenario(tmp_path, content=MINIMAL):
     (sc / "Prefabs" / "_PoiGroupsConfig.yaml").write_text(POIGROUPS_MINIMAL, encoding="utf-8")
     for prefab in _POOL_PREFABS.values():          # validation des pools
         (sc / "Prefabs" / (prefab + ".epb")).write_bytes(b"")
+    # patrouilleurs : le code ne retient que les prefabs PRESENTS (scenario
+    # OU jeu installe). Les creer ici rend le test independant du poste :
+    # sans jeu installe (CI), ils etaient « absents » -> 8 edits de moins.
+    for vaisseau in _active_vessels():
+        (sc / "Prefabs" / (vaisseau[0] + ".epb")).write_bytes(b"")
     return sc
 
 
