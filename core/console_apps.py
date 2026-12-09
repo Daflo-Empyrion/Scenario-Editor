@@ -80,6 +80,7 @@ DECON_LCD = 'ECRAN_DECON'
 STATS_LCD = 'ECRAN_STATS'
 RADAR_LCD = 'ECRAN_RADAR'
 LOG_LCD = 'ECRAN_LOG'
+TRSRAP_LCD = 'ECRAN_TRANSFERT'   # transfert rapide TR_* (liste + rapport)
 TRASH_NAME = 'TRASH'            # conteneur a vider (TRASH ou TRASH_*)
 POWER_PREFIX = 'POWER_'         # devices que les presets activent/desactivent
 RADAR_AUTO_S = 10               # rafraichissement du radar auto (secondes)
@@ -275,6 +276,10 @@ d'une autre fonction ne doit pas recevoir ses messages.</p>
     <td><code>{STATS_LCD}</code>, <code>{RADAR_LCD}</code>,
         <code>{LOG_LCD}</code></td>
     <td>stats / radar / journal des outils</td></tr>
+<tr><td>Outils</td><td>écran LCD / coffres</td>
+    <td><code>{TRSRAP_LCD}[_&lt;n&gt;]</code>,
+        <code>TR_&lt;suffixe&gt;</code></td>
+    <td>rapport du transfert rapide / coffres transférés</td></tr>
 <tr><td>Outils</td><td>coffres à vider</td>
     <td><code>{TRASH_NAME}</code>, <code>{TRASH_NAME}_&lt;suffixe&gt;</code></td>
     <td>vidage (TRASH)</td></tr>
@@ -307,6 +312,29 @@ par le démontage.</div>
  <li><b>SONDER un container (par nom)</b> : tapez un nom de coffre, les
   écrans génériques <code>{LCD_PREFIX}</code> l'affichent.</li>
 </ol>
+<h3>Tous les écrans en une fois</h3>
+<ul>
+ <li>Menu principal → <b>RAFRAÎCHIR TOUS les écrans</b> : refait d'un coup
+  le défilement du tri <b>et</b> les écrans d'outils
+  (<code>{TRSRAP_LCD}</code> liste des structures,
+  <code>{STATS_LCD}</code>, <code>{RADAR_LCD}</code>) avec les valeurs à
+  jour. Pas de navigation menu par menu.</li>
+ <li>Menu principal → <b>AUTO écrans (10 s)</b> : refait les écrans
+  d'outils <b>toutes les 10 s</b>, même console fermée (même mécanique que
+  le radar AUTO) — approchez-vous, ils sont à jour. <b>STOP AUTO
+  écrans</b> arrête la boucle.</li>
+ <li><b>L'AUTO ne vit que dans le secteur.</b> La boucle s'arrête
+  d'elle-même quand vous quittez la zone (playfield déchargé : warp,
+  autre planète/base, redémarrage du jeu). <b>De retour à la console,
+  re-cliquez AUTO écrans (10 s)</b> pour la relancer — le second clic
+  pendant qu'elle tourne est sans effet (pas de double boucle).</li>
+</ul>
+<div class="note">Les écrans <code>{LOG_LCD}</code> et
+<code>{DECON_LCD}</code> ne sont pas « rafraîchis » : ils affichent le
+rapport de la <b>dernière action</b> (pas de contenu recalculable). Un
+capteur volumétrique ne peut pas déclencher un rafraîchissement : l'API
+mod du jeu n'expose aucun capteur — l'<b>AUTO écrans</b> est l'équivalent
+sans matériel.</div>
 <div class="note">Les noms d'items sont ceux du jeu, dans <b>votre
 langue</b>. Un item sans traduction garde son nom interne ; un item
 totalement inconnu affiche son identifiant.</div>
@@ -469,28 +497,100 @@ tri ne sont jamais touchés.</p>
 <h3>Transfert de container</h3>
 <ol>
  <li>Console → <b>OUTILS RAPIDES</b> → <b>TRANSFÉRER un container</b>.</li>
- <li>Tapez <code>SOURCE&gt;DEST</code> sur la structure de la console, ou
-  <code>SOURCE&gt;#ID:DEST</code> pour une autre structure <b>chargée</b>
-  (ID visible dans le menu P).</li>
- <li>La source est sur la structure de la console ; la destination peut
-  être sur une autre structure de la même faction, à condition qu'elle soit
-  chargée.</li>
+ <li><code>SOURCE&gt;DEST</code> : deux coffres <b>de la structure de la
+  console</b>.</li>
+ <li><code>SOURCE&gt;@VAISSEAU:DEST</code> : la destination est un coffre
+  du <b>vaisseau nommé</b> (son nom dans le menu P — amarré ou chargé
+  autour, ex. <code>TR_1&gt;@MonCV:TR_1</code>).</li>
+ <li><b>Noms identiques sur deux structures : aucun problème.</b> La
+  console cherche la SOURCE <b>dans sa propre structure</b> et la
+  DESTINATION <b>dans la structure désignée</b> : un coffre
+  <code>TR_1</code> sur la base et un <code>TR_1</code> sur le CV
+  coexistent et se transfèrent l'un vers l'autre. Seul un
+  <b>doublon dans la même structure</b> est ambigu (un seul vu — règle
+  d'or n°1).</li>
  <li>Le résultat s'écrit sur <code>{LOG_LCD}</code> et dans le journal
   (<code>APP-TOOLS</code>).</li>
+ <li><b>REFAIRE le dernier transfert</b> rejoue la dernière saisie validée
+  (ex. <code>TR_1&gt;@MonCV:TR_1</code>) sans la retaper — mémorisée
+  <b>avec la partie</b>, elle survit à un arrêt/relancement du jeu. Le
+  journal rappelle quelle saisie est rejouée.</li>
 </ol>
+<div class="note">Pour vider TOUS les coffres <code>TR_*</code> d'une
+structure vers une autre <b>par numéros</b> (sans taper de noms), utilisez
+<b>TRANSFERT RAPIDE TR_*</b> ci-dessous.</div>
 <div class="note">Le transfert mesure le stock avant/après : un coffre plein
 ne perd rien, et aucun item n'est dupliqué. Il déplace les piles telles
 quelles, sans tri par catégorie (pour cela, utilisez TRI).</div>
 
+<h3>Transfert rapide TR_*</h3>
+<ol>
+ <li>Console → <b>OUTILS RAPIDES</b> → <b>TRANSFERT RAPIDE TR_*</b> :
+  le clic affiche un <b>menu</b> et la liste <b>numérotée</b> des
+  structures <b>chargées</b> autour (10 km) qui possèdent des coffres
+  <code>TR_…</code>, avec leur nombre de piles, sur
+  <code>{TRSRAP_LCD}</code>. La console est marquée « (console) » ; la
+  liste est réécrite <b>à chaque action</b> (les compteurs ne sont jamais
+  périmés).</li>
+ <li>Menu → <b>VALIDER un transfert (1-3)</b> : tapez le <b>numéro</b> de
+  la structure à <b>vider</b>, un <b>tiret</b> <code>-</code>, le
+  <b>numéro</b> de la structure à <b>remplir</b> — ex.
+  <code>1-3</code> (préférable : une seule touche ; le format
+  <code>1&gt;3</code> est accepté aussi). Les numéros sont <b>ceux de la
+  liste affichée</b> (du plus proche au plus loin).</li>
+ <li><b>VALIDER</b> : tous les coffres <code>TR_*</code> de la source sont
+  vidés vers tous ceux de la destination, puis le <b>menu revient</b>
+  avec la liste <b>à jour</b> et le <b>rapport</b> du transfert (lignes
+  déplacées, TOTAL items/piles, avertissement « DESTINATION PLEINE »).
+  Enchaînez d'autres transferts en re-validant sans quitter le menu.</li>
+ <li>La liste affiche <b>Dernier : 1-3 (REFAIRE)</b> — l'option
+  <b>REFAIRE le dernier transfert</b> rejoue cette saisie sans la
+  retaper. Elle est mémorisée <b>avec la partie</b> : elle survit à un
+  arrêt/relancement du jeu (mieux : rejouez après un déchargement de
+  secteur seulement si les structures sont rechargées, sinon « numero
+  hors liste »).</li>
+ <li><b>RAFRAICHIR</b> : réécrit la liste avec les compteurs à jour et
+  <b>efface le rapport</b> (l'entrée mémorisée est conservée).</li>
+</ol>
+<div class="note">Les vaisseaux <b>amarrés</b> (hoverbike, HV posé) sont
+reconnus directement. La liste affiche au plus <b>15 structures</b> ; au-delà,
+les numéros suivants restent utilisables (le total est indiqué). Une
+structure <b>hors secteur</b> ou déchargée n'apparaît pas : rapprochez-vous
+et RAFRAICHIR. Le transfert s'arrête dès que la destination est
+<b>pleine</b>, sans rien perdre ni dupliquer ; relancez-le vers une autre
+destination pour le reste.</div>
+<div class="note">Si une structure n'a pas d'écran
+<code>{TRSRAP_LCD}</code>, les messages d'erreur passent dans le journal
+(<code>APP-TOOLS</code>). Pour un transfert container par container (noms
+libres, structures distantes par ID), utilisez plutôt
+<b>TRANSFERER un container</b> ci-dessus.</div>
+
 <h3>Stats du vaisseau</h3>
 <p>Console → <b>OUTILS RAPIDES</b> → <b>STATS du vaisseau</b> : nom, type,
-blocs, devices, masse, carburant, O₂, pentaxid, bouclier, dégâts, puissance,
-pilote, passagers et vaisseaux amarrés. Le rapport s'affiche sur
-<code>{STATS_LCD}</code>. Relancez l'option pour rafraîchir.</p>
+blocs, devices, masse, carburant, O₂, pentaxid, bouclier, <b>détruits</b>,
+puissance (prod/conso), pilote, passagers et vaisseaux amarrés. Le rapport
+s'affiche sur <code>{STATS_LCD}</code>. Relancez l'option pour
+rafraîchir.</p>
+<div class="note"><b>Puissance</b> = <code>prod / conso</code> en kW :
+<code>prod</code> = capacité totale des générateurs posés (petit générateur
+2 500, grand générateur 25 000, générateur T2 180 000, SV 1 500, panneau
+solaire variable), <code>conso</code> = somme des appareils actuellement
+allumés (constructeurs, frigo, tourelles, lumières…). Si
+<code>conso</code> dépasse <code>prod</code>, la structure s'éteint.</div>
+<div class="note"><b>Détruits</b> = fraction de blocs <b>détruits</b>
+(0-100 %). Un bloc seulement <b>abîmé</b> (points de vie entamés) ne fait
+pas bouger la valeur — l'API du jeu n'expose pas les points de vie par
+bloc, il est donc impossible d'afficher « blocs touchés ». Le % monte
+quand des blocs sont détruits.</div>
 
 <h3>Radar</h3>
 <ol>
- <li>Posez un LCD <code>{RADAR_LCD}</code>.</li>
+ <li>Posez un ou plusieurs LCD <code>{RADAR_LCD}</code>,
+  <code>{RADAR_LCD}_1</code>, <code>{RADAR_LCD}_2</code>… — chaque écran
+  est une <b>page</b> : l'écran 1 liste les entités les plus proches, les
+  suivantes prennent la suite (en-tête <code>[2/4]</code>…). Jusqu'à
+  <b>80 entités</b> réparties sur tous les écrans posés ; un seul écran
+  se comporte comme avant. Les écrans en trop affichent « - ».</li>
  <li>Console → <b>OUTILS RAPIDES</b> → <b>RADAR</b> ; tapez le rayon
   (100 à 50 000 m, défaut 5000).</li>
  <li><b>SCANNER</b> : une passe. <b>AUTO (10 s)</b> : rafraîchit tout seul ;
@@ -530,11 +630,11 @@ n'existe pas déjà dans un autre groupe de blocs de la base.
 <ul>
  <li><b>Un préfixe = une fonction</b> : <code>{LCD_PREFIX}</code>,
   <code>{SONDE_NAME}</code>, <code>{TRI_NAME}</code>, <code>APPRO</code>,
-  <code>{DECON_PREFIX}</code>, <code>{DECON_LCD}</code>,
+  <code>TR_</code>, <code>{DECON_PREFIX}</code>, <code>{DECON_LCD}</code>,
   <code>{STATS_LCD}</code>, <code>{RADAR_LCD}</code>,
-  <code>{LOG_LCD}</code>, <code>{TRASH_NAME}</code>,
-  <code>{POWER_PREFIX}*</code>. Ne réutilisez jamais le nom d'une autre
-  fonction.</li>
+  <code>{LOG_LCD}</code>, <code>{TRSRAP_LCD}</code>,
+  <code>{TRASH_NAME}</code>, <code>{POWER_PREFIX}*</code>. Ne réutilisez
+  jamais le nom d'une autre fonction.</li>
 </ul>
 <ul>
  <li><b>Casse et orthographe exactes</b> : <code>{TRI_NAME}_Lingots</code>
@@ -547,8 +647,8 @@ n'existe pas déjà dans un autre groupe de blocs de la base.
  <li>Rien n'est perdu : un item sans destination reste dans
   <code>{TRI_NAME}</code> ; le journal du jeu trace <code>APP-LCD</code>,
   <code>APP-TRI</code>, <code>APP-APPRO</code> et <code>APP-APPRIS</code>.</li>
- <li>Les réglages (préfixe, apprentissage, cibles d'appro) sont
-  <b>conservés avec la partie</b>.</li>
+ <li>Les réglages (préfixe, apprentissage, cibles d'appro, dernières
+  saisies des transferts) sont <b>conservés avec la partie</b>.</li>
 </ul>
 
 <h2>Tableau des sous-catégories automatiques</h2>
@@ -1042,7 +1142,12 @@ def _vars_memoire() -> str:
     morte, console VIDE (vecu 17/11 soir)."""
     return ('  Variable_1: "Frontier_Dest", param1: dbplayer_string\n'
             # memoire du coffre APPRO multi-items : "|Nom=id:qty,id:qty|"
-            '  Variable_2: "Frontier_Appr", param1: dbplayer_string\n')
+            '  Variable_2: "Frontier_Appr", param1: dbplayer_string\n'
+            # dernieres entrees des transferts (REFAIRE, conserve avec la
+            # partie) : Frontier_TrsDer = "1-3", Frontier_TransDer =
+            # "TR_1>@MonCV:TR_1"
+            '  Variable_3: "Frontier_TrsDer", param1: dbplayer_string\n'
+            '  Variable_4: "Frontier_TransDer", param1: dbplayer_string\n')
 
 
 def _fonc_memoire() -> str:
@@ -1540,6 +1645,13 @@ def _fonc_outils() -> str:
         "  UnityEngine.Debug.Log('APP-TOOLS: ' + s);",
         "  Frontier_EcrireEcran(LocalStructure, '" + LOG_LCD + "', s);",
         "}",
+        # un reservoir ABSENT rend null (vecu 09/12 : vaisseau amarre sans
+        # reservoir de fuel -> NRE dans les stats, appelées par RAFRAICHIR
+        # TOUS/AUTO) : tout acces passe par le lecteur garde
+        "string Frontier_TxtTank(IStructureTank t) {<nl>"
+        "  return t != null ? (int)t.Content + '/' + (int)t.Capacity : "
+        "'n/a';<nl>"
+        "}<nl>"
         "void Frontier_StatsAfficher() {",
         "  Frontier_Trace('stats');",
         "  if (LocalStructure == null) { Frontier_LogTools('stats: structure introuvable'); return; }",
@@ -1548,12 +1660,15 @@ def _fonc_outils() -> str:
         "  if (st.Entity != null) { s = st.Entity.Name + ' [' + st.Entity.Type + ']'; }",
         "  s = s + '\\nBlocs ' + st.BlockCount + '  Devices ' + st.DeviceCount;",
         "  s = s + '\\nMasse ' + (int)st.TotalMass + ' kg';",
-        "  s = s + '\\nFuel ' + (int)st.FuelTank.Content + '/' + (int)st.FuelTank.Capacity;",
-        "  s = s + '\\nO2 ' + (int)st.OxygenTank.Content + '/' + (int)st.OxygenTank.Capacity;",
-        "  s = s + '\\nPentaxid ' + (int)st.PentaxidTank.Content + '/' + (int)st.PentaxidTank.Capacity;",
+        "  s = s + '\\nFuel ' + Frontier_TxtTank(st.FuelTank);",
+        "  s = s + '\\nO2 ' + Frontier_TxtTank(st.OxygenTank);",
+        "  s = s + '\\nPentaxid ' + Frontier_TxtTank(st.PentaxidTank);",
         "  s = s + '\\nBouclier ' + (st.IsShieldActive ? 'ON' : 'OFF') + ' ' + st.ShieldLevel;",
-        "  s = s + '\\nDegats ' + (int)(st.DamageLevel * 100f) + '%';",
-        "  s = s + '\\nPuissance ' + st.PowerOutCapacity + '/' + st.PowerConsumption;",
+        # DamageLevel = FRACTION DE BLOCS DETRUITS (ratio IL A/B, doc API
+        # 0..1) : un bloc seulement abime ne compte pas (vecu 09/12, reste
+        # a 0) et l'API n'expose pas les HP par bloc.
+        "  s = s + '\\nDetruits ' + (int)(st.DamageLevel * 100f) + '%';",
+        "  s = s + '\\nPuiss. ' + st.PowerOutCapacity + ' prod / ' + st.PowerConsumption + ' conso';",
         "  IPlayer pil = st.Pilot;",
         "  s = s + '\\nPilote ' + (pil != null ? pil.Name : 'aucun');",
         "  List<IPlayer> pass = st.GetPassengers();",
@@ -1570,7 +1685,7 @@ def _fonc_outils() -> str:
         "      IStructure d = dock[i];",
         "      if (d == null) { continue; }",
         "      string dn = d.Entity != null ? d.Entity.Name : ('#' + d.Id);",
-        "      s = s + '\\n  ' + dn + ' fuel ' + (int)d.FuelTank.Content + '/' + (int)d.FuelTank.Capacity;",
+        "      s = s + '\\n  ' + dn + ' fuel ' + Frontier_TxtTank(d.FuelTank);",
         "    }",
         "  }",
         "  Frontier_EcrireEcran(st, '" + STATS_LCD + "', s);",
@@ -1605,16 +1720,59 @@ def _fonc_outils() -> str:
 
 def _fonc_transfert() -> str:
     """Transfert manuel d'un container vers un autre, y compris une autre
-    structure chargee (`SOURCE>#ID:DEST`). Reprend Frontier_Deposer/Retirer :
-    AddItems renvoie 0, on mesure par delta et on annule le depassement."""
+    structure chargee ou amarree (`SOURCE>@VAISSEAU:DEST`, nom visible dans
+    le menu P ; l'ancien #ID:DEST est remplace : ID invisible en jeu et
+    API_GetStructure non resolue sur un amarre). Reprend
+    Frontier_Deposer/Retirer : AddItems renvoie 0, on mesure par delta et
+    on annule le depassement. Les noms de coffres sont LOCAUX a chaque
+    structure : TR_1 sur la base et TR_1 sur le CV coexistent."""
     L = [
+        "IStructure Frontier_TransVaisseau(string nom) {",
+        "  IStructure maison = LocalStructure;",
+        "  IStructure prem = null;",
+        "  float dmin = 1e9f;",
+        "  Vector3 pos = Vector3.zero;",
+        "  bool refok = maison != null && maison.Entity != null;",
+        "  if (refok) { pos = maison.Entity.Position; }",
+        "  if (maison != null) {",
+        "    List<IStructure> amarr = maison.GetDockedVessels();",
+        "    if (amarr != null) {",
+        "      foreach (IStructure d in amarr) {",
+        "        if (d == null || d.Entity == null || d.Entity.Name == null) { continue; }",
+        "        if (!d.Entity.Name.Equals(nom, StringComparison.OrdinalIgnoreCase)) { continue; }",
+        "        float dd = refok ? Vector3.Distance(pos, d.Entity.Position) : 0f;",
+        "        if (prem == null || dd < dmin) { prem = d; dmin = dd; }",
+        "      }",
+        "    }",
+        "  }",
+        "  if (ModManager.ModApi != null && ModManager.ModApi.ClientPlayfield != null && ModManager.ModApi.ClientPlayfield.Entities != null) {",
+        "    foreach (var kv in ModManager.ModApi.ClientPlayfield.Entities) {",
+        "      IEntity e = kv.Value;",
+        "      if (e == null || e.Structure == null || e.Name == null) { continue; }",
+        "      if (!e.Name.Equals(nom, StringComparison.OrdinalIgnoreCase)) { continue; }",
+        "      float dd2 = refok ? Vector3.Distance(pos, e.Position) : 0f;",
+        "      if (prem == null || dd2 < dmin) { prem = e.Structure; dmin = dd2; }",
+        "    }",
+        "  }",
+        "  return prem;",
+        "}",
         "void Frontier_Transferer() {",
         "  Frontier_Trace('transfert');",
         "  if (LocalStructure == null) { Frontier_LogTools('transfert: structure introuvable'); return; }",
         "  if (!IsInputOk()) { return; }",
         "  string txt = InputResultAsString();",
         "  if (txt == null) { Frontier_LogTools('transfert: entree vide'); return; }",
-        "  txt = txt.Trim();",
+        "  Frontier_TransExecuter(txt.Trim());",
+        "}",
+        "void Frontier_TransRejouer() {",
+        "  Frontier_Trace('transfert rejouer');",
+        "  if (LocalStructure == null) { Frontier_LogTools('transfert: structure introuvable'); return; }",
+        "  if (Frontier_TransDer == null || Frontier_TransDer == '') { Frontier_LogTools('transfert: rien de memorise'); return; }",
+        "  UnityEngine.Debug.Log('APP-TOOLS: transfert rejoue: ' + Frontier_TransDer);",
+        "  Frontier_TransExecuter(Frontier_TransDer);",
+        "}",
+        "void Frontier_TransExecuter(string txt) {",
+        "  if (LocalStructure == null) { Frontier_LogTools('transfert: structure introuvable'); return; }",
         "  int p = txt.IndexOf('>');",
         "  if (p <= 0) { Frontier_LogTools('transfert: format SOURCE>DEST attendu'); return; }",
         "  string srcNom = txt.Substring(0, p).Trim();",
@@ -1622,14 +1780,12 @@ def _fonc_transfert() -> str:
         "  if (srcNom == '') { Frontier_LogTools('transfert: source vide'); return; }",
         "  IStructure dstSt = LocalStructure;",
         "  string dstNom = dstSpec;",
-        "  if (dstSpec.StartsWith('#')) {",
+        "  if (dstSpec.StartsWith('@')) {",
         "    int c = dstSpec.IndexOf(':');",
-        "    if (c <= 1) { Frontier_LogTools('transfert: format #ID:DEST attendu'); return; }",
-        "    int id;",
-        "    if (!int.TryParse(dstSpec.Substring(1, c - 1), out id)) { Frontier_LogTools('transfert: ID invalide'); return; }",
+        "    if (c <= 1) { Frontier_LogTools('transfert: format @VAISSEAU:DEST attendu'); return; }",
         "    dstNom = dstSpec.Substring(c + 1).Trim();",
-        "    dstSt = GetStructure(id);",
-        "    if (dstSt == null) { Frontier_LogTools('transfert: structure #' + id + ' introuvable ou non chargee'); return; }",
+        "    dstSt = Frontier_TransVaisseau(dstSpec.Substring(1, c - 1).Trim());",
+        "    if (dstSt == null) { Frontier_LogTools('transfert: aucun vaisseau de ce nom (amarre ou charge autour)'); return; }",
         "  }",
         "  if (dstNom == '') { Frontier_LogTools('transfert: destination vide'); return; }",
         "  IContainer src = LocalStructure.GetDevice<IContainer>(srcNom);",
@@ -1637,12 +1793,14 @@ def _fonc_transfert() -> str:
         "  IContainer dst = dstSt.GetDevice<IContainer>(dstNom);",
         "  if (dst == null) { Frontier_LogTools('transfert: destination ' + dstNom + ' introuvable'); return; }",
         "  if (srcNom == dstNom && dstSt.Id == LocalStructure.Id) { Frontier_LogTools('transfert: source = destination'); return; }",
+        # memorise l'entree dans la sauvegarde (lisible apres redemarrage)
+        "  if (txt != Frontier_TransDer) { Frontier_TransDer = txt; SetGlobalVar('Frontier_TransDer', txt); }",
         "  int total = 0;",
         "  int piles = 0;",
         "  List<ItemStack> lots = src.GetContent();",
         "  if (lots == null) { Frontier_LogTools('transfert: source vide'); return; }",
         "  foreach (var lot in lots) {",
-        "    if (lot == null || lot.count <= 0) { continue; }",
+        "    if (lot.count <= 0) { continue; }",
         "    int mv = Frontier_Deposer(dst, lot.id, lot.count);",
         "    if (mv > 0) {",
         "      int out2 = Frontier_Retirer(src, lot.id, mv);",
@@ -1652,6 +1810,184 @@ def _fonc_transfert() -> str:
         "    }",
         "  }",
         "  Frontier_LogTools('TRANSFERT ' + srcNom + '>' + dstNom + ': ' + total + ' items, ' + piles + ' piles');",
+        "}",
+    ]
+    return '<nl>'.join(L)
+
+
+def _fonc_trsrap() -> str:
+    """Transfert rapide TR_* : liste numerotee des structures chargees
+    portant des coffres TR_* (console + amarrees + playfield, 10 km),
+    transfert de TOUS les TR_* source vers TOUS les TR_* destination
+    par un simple numero-tiret-numero (1-3 ; 1>3 aussi accepte).
+    Ecran ECRAN_TRANSFERT re-ecrit par
+    chaque action (entry Execute, VALIDER et RAFRAICHIR appellent tous
+    Frontier_TrsRapLister). Candidats par REFERENCE IStructure stockee
+    (jamais GetStructure : il rend null sur un vaisseau amarre, vecu
+    08/12 « Structure non chargee »). Pieges : ItemStack est une struct
+    (lot.count <= 0, jamais lot == null — CS0019 vecu 08/12) et le
+    rollback retire le trop-percu de la destination (v3 avait Deposer,
+    qui dupliquait)."""
+    L = [
+        "static List<IStructure> Frontier_TrsSts = new List<IStructure>();",
+        "static string Frontier_TrsRapport = '';",
+        "List<string> Frontier_TrsRapNoms(IStructure st) {",
+        "  List<string> res = new List<string>();",
+        "  if (st == null) { return res; }",
+        "  string[] noms = st.GetAllCustomDeviceNames();",
+        "  if (noms == null) { return res; }",
+        "  foreach (string n in noms) {",
+        "    if (n != null && n.StartsWith('TR_')) { res.Add(n); }",
+        "  }",
+        "  res.Sort();",
+        "  return res;",
+        "}",
+        "List<IStructure> Frontier_TrsRapSts() {",
+        "  IStructure maison = LocalStructure;",
+        "  Dictionary<int, IStructure> vus = new Dictionary<int, IStructure>();",
+        "  Vector3 pos = Vector3.zero;",
+        "  bool refok = false;",
+        "  if (maison != null) {",
+        "    vus[maison.Id] = maison;",
+        "    if (maison.Entity != null) { pos = maison.Entity.Position; refok = true; }",
+        "    List<IStructure> amarr = maison.GetDockedVessels();",
+        "    if (amarr != null) {",
+        "      foreach (IStructure d in amarr) { if (d != null) { vus[d.Id] = d; } }",
+        "    }",
+        "  }",
+        "  if (ModManager.ModApi != null && ModManager.ModApi.ClientPlayfield != null && ModManager.ModApi.ClientPlayfield.Entities != null) {",
+        "    foreach (var kv in ModManager.ModApi.ClientPlayfield.Entities) {",
+        "      IEntity e = kv.Value;",
+        "      if (e == null || e.Structure == null) { continue; }",
+        "      if (vus.ContainsKey(e.Structure.Id)) { continue; }",
+        "      if (refok && Vector3.Distance(pos, e.Position) > 10000f) { continue; }",
+        "      vus[e.Structure.Id] = e.Structure;",
+        "    }",
+        "  }",
+        "  List<IStructure> res = new List<IStructure>();",
+        "  foreach (var kv in vus) {",
+        "    if (kv.Value != null && Frontier_TrsRapNoms(kv.Value).Count > 0) { res.Add(kv.Value); }",
+        "  }",
+        "  if (refok) {",
+        "    res.Sort(delegate(IStructure a, IStructure b) {",
+        "      float da = a.Entity != null ? Vector3.Distance(pos, a.Entity.Position) : 1e9f;",
+        "      float db = b.Entity != null ? Vector3.Distance(pos, b.Entity.Position) : 1e9f;",
+        "      return da.CompareTo(db);",
+        "    });",
+        "  } else {",
+        "    res.Sort(delegate(IStructure a, IStructure b) { return a.Id - b.Id; });",
+        "  }",
+        "  return res;",
+        "}",
+        "int Frontier_TrsRapPiles(IStructure st) {",
+        "  int piles = 0;",
+        "  foreach (string nm in Frontier_TrsRapNoms(st)) {",
+        "    IContainer c = st.GetDevice<IContainer>(nm);",
+        "    if (c == null) { continue; }",
+        "    List<ItemStack> cc = c.GetContent();",
+        "    if (cc == null) { continue; }",
+        "    foreach (var lot in cc) { if (lot.count > 0) { piles = piles + 1; } }",
+        "  }",
+        "  return piles;",
+        "}",
+        "void Frontier_TrsRapLister() {",
+        "  Frontier_Trace('transfert TR liste');",
+        "  IStructure maison = LocalStructure;",
+        "  if (maison == null) { return; }",
+        "  Frontier_TrsSts = Frontier_TrsRapSts();",
+        "  string s = 'TRANSFERT RAPIDE TR_*\\n';",
+        "  int k = 1;",
+        "  foreach (IStructure st in Frontier_TrsSts) {",
+        "    string nom = st.Entity != null ? st.Entity.Name : ('#' + st.Id);",
+        "    string marque = maison.Id == st.Id ? ' (console)' : '';",
+        "    s = s + k + '. ' + nom + marque + ' : ' + Frontier_TrsRapPiles(st) + ' piles\\n';",
+        "    if (k == 15) { s = s + '... (' + Frontier_TrsSts.Count + ' structures au total)\\n'; break; }",
+        "    k = k + 1;",
+        "  }",
+        "  if (k == 1) { s = s + 'Aucune structure avec des TR_* autour (10 km)\\n'; }",
+        "  s = s + '\\nTapez SOURCE-DESTINATION (ex. 1-3) puis VALIDER\\n';",
+        "  if (Frontier_TrsDer != null && Frontier_TrsDer != '') { s = s + 'Dernier : ' + Frontier_TrsDer + ' (REFAIRE)\\n'; }",
+        "  if (Frontier_TrsRapport != '') { s = s + '\\n' + Frontier_TrsRapport; }",
+        "  Frontier_EcrireEcran(maison, '" + TRSRAP_LCD + "', s);",
+        "}",
+        "void Frontier_TrsRapRaz() {",
+        "  Frontier_Trace('transfert TR raz');",
+        "  Frontier_TrsRapport = '';",
+        "  Frontier_TrsRapLister();",
+        "}",
+        "void Frontier_TrsRapTransferer() {",
+        "  Frontier_Trace('transfert TR');",
+        "  if (!IsInputOk()) { return; }",
+        "  string v = InputResultAsString();",
+        "  if (v == null) { return; }",
+        "  Frontier_TrsRapExecuter(v.Trim());",
+        "}",
+        "void Frontier_TrsRapRejouer() {",
+        "  Frontier_Trace('transfert TR rejouer');",
+        "  if (Frontier_TrsDer == null || Frontier_TrsDer == '') { Frontier_LogTools('TR: aucun transfert memorise'); return; }",
+        "  Frontier_TrsRapExecuter(Frontier_TrsDer);",
+        "}",
+        "void Frontier_TrsRapExecuter(string v) {",
+        "  if (Frontier_TrsSts.Count == 0) { Frontier_LogTools('TR: aucune structure listee'); return; }",
+        "  int p = v.IndexOf('>');",
+        "  if (p < 0) { p = v.IndexOf('-'); }",
+        "  if (p <= 0 || p >= v.Length - 1) { Frontier_LogTools('TR: format 1-3 attendu'); return; }",
+        "  int ns;",
+        "  int nd;",
+        "  if (!int.TryParse(v.Substring(0, p).Trim(), out ns) || !int.TryParse(v.Substring(p + 1).Trim(), out nd)) { Frontier_LogTools('TR: numeros invalides'); return; }",
+        "  if (ns < 1 || ns > Frontier_TrsSts.Count || nd < 1 || nd > Frontier_TrsSts.Count) { Frontier_LogTools('TR: numero hors liste (1-' + Frontier_TrsSts.Count + ')'); return; }",
+        "  if (ns == nd) { Frontier_LogTools('TR: source = destination'); return; }",
+        # memorise l'entree dans la sauvegarde (dbplayer_string : relue a
+        # l'ouverture de la console, meme apres redemarrage du jeu)
+        "  if (v != Frontier_TrsDer) { Frontier_TrsDer = v; SetGlobalVar('Frontier_TrsDer', v); }",
+        "  IStructure srcSt = Frontier_TrsSts[ns - 1];",
+        "  IStructure dstSt = Frontier_TrsSts[nd - 1];",
+        "  if (srcSt == null || dstSt == null) { Frontier_LogTools('TR: structure non chargee'); return; }",
+        "  string snom = srcSt.Entity != null ? srcSt.Entity.Name : ('#' + srcSt.Id);",
+        "  string dnom = dstSt.Entity != null ? dstSt.Entity.Name : ('#' + dstSt.Id);",
+        "  string s = 'TRANSFERT TR : ' + snom + ' -> ' + dnom + '\\n';",
+        "  List<IContainer> dsts = new List<IContainer>();",
+        "  foreach (string n in Frontier_TrsRapNoms(dstSt)) {",
+        "    IContainer dc = dstSt.GetDevice<IContainer>(n);",
+        "    if (dc != null) { dsts.Add(dc); }",
+        "  }",
+        "  if (dsts.Count == 0) { Frontier_LogTools('TR: aucun TR_* en destination'); return; }",
+        "  int total = 0;",
+        "  int piles = 0;",
+        "  bool plein = false;",
+        "  foreach (string sn in Frontier_TrsRapNoms(srcSt)) {",
+        "    IContainer sc = srcSt.GetDevice<IContainer>(sn);",
+        "    if (sc == null) { continue; }",
+        "    List<ItemStack> lots = sc.GetContent();",
+        "    if (lots == null || lots.Count == 0) { continue; }",
+        "    int t0 = 0;",
+        "    int p0 = 0;",
+        "    foreach (var lot in lots) {",
+        "      if (lot.count <= 0) { continue; }",
+        "      int reste = lot.count;",
+        "      foreach (IContainer dc in dsts) {",
+        "        if (reste <= 0) { break; }",
+        "        int mv = Frontier_Deposer(dc, lot.id, reste);",
+        "        if (mv > 0) {",
+        "          int out2 = Frontier_Retirer(sc, lot.id, mv);",
+        "          if (out2 < mv) { Frontier_Retirer(dc, lot.id, mv - out2); }",
+        "          reste = reste - out2;",
+        "          t0 = t0 + out2;",
+        "        }",
+        "      }",
+        "      if (reste > 0) { plein = true; break; }",
+        "      p0 = p0 + 1;",
+        "    }",
+        "    total = total + t0;",
+        "    piles = piles + p0;",
+        "    if (t0 > 0) { s = s + sn + ' : ' + t0 + ' items, ' + p0 + ' piles\\n'; }",
+        "    if (plein) { s = s + 'DESTINATION PLEINE : transfert arrete\\n'; break; }",
+        "  }",
+        "  if (total <= 0) { s = s + 'Rien a transferer (sources vides)\\n'; }",
+        "  else { s = s + 'TOTAL ' + total + ' items, ' + piles + ' piles\\n'; }",
+        "  Frontier_TrsRapport = s;",
+        "  UnityEngine.Debug.Log('APP-TOOLS: transfert TR ' + total + ' items (' + snom + ' -> ' + dnom + ')');",
+        "  Frontier_TrsRapLister();",
         "}",
     ]
     return '<nl>'.join(L)
@@ -1679,6 +2015,7 @@ def _fonc_radar() -> str:
         "  if (Frontier_RadarMaison == null || Frontier_RadarMaison.Entity == null) { return; }",
         "  IStructure st = Frontier_RadarMaison;",
         "  Vector3 basePos = st.Entity.Position;",
+        "  if (ModManager.ModApi == null || ModManager.ModApi.ClientPlayfield == null || ModManager.ModApi.ClientPlayfield.Entities == null) { return; }",
         "  List<IEntity> l = new List<IEntity>();",
         "  foreach (var kv in ModManager.ModApi.ClientPlayfield.Entities) {",
         "    IEntity e = kv.Value;",
@@ -1689,21 +2026,41 @@ def _fonc_radar() -> str:
         "    float d = Vector3.Distance(basePos, e.Position);",
         "    if (d > (float)r) { continue; }",
         "    l.Add(e);",
+        "    if (l.Count >= 80) { break; }",
         "  }",
         "  l.Sort(delegate(IEntity a, IEntity b) {",
         "    return Vector3.Distance(basePos, a.Position).CompareTo(Vector3.Distance(basePos, b.Position));",
         "  });",
-        "  string s = 'RADAR ' + r + ' m (' + l.Count + ')\\n';",
-        "  int n = 0;",
-        "  foreach (IEntity e in l) {",
-        "    if (n >= 30) { s = s + '...\\n'; break; }",
-        "    float d = Vector3.Distance(basePos, e.Position);",
-        "    s = s + e.Type.ToString() + ' ' + e.Name + ' #' + e.Id + ' ' + (int)d + 'm\\n';",
-        "    n = n + 1;",
+        # les ecrans ECRAN_RADAR* poses sont des PAGES (ecran 1 = plus
+        # proches...) : 4 ecrans = 80 entites au lieu de 30 tronquees
+        "  string[] tous = st.GetAllCustomDeviceNames();",
+        "  List<string> ecr = new List<string>();",
+        "  if (tous != null) {",
+        "    foreach (string nm in tous) {",
+        f"      if (nm != null && (nm == '{RADAR_LCD}' || nm.StartsWith('{RADAR_LCD}_'))) {{ ecr.Add(nm); }}",
+        "    }",
         "  }",
-        "  if (l.Count == 0) { s = s + 'Rien dans le rayon'; }",
-        "  Frontier_EcrireEcran(st, '" + RADAR_LCD + "', s);",
-        "  UnityEngine.Debug.Log('APP-TOOLS: radar ' + l.Count + ' entites');",
+        "  ecr.Sort();",
+        "  int nb = ecr.Count;",
+        "  if (nb == 0) { UnityEngine.Debug.Log('APP-TOOLS: radar sans ecran'); return; }",
+        "  int par = (l.Count + nb - 1) / nb;",
+        "  int ecrits = 0;",
+        "  for (int i = 0; i < nb; i++) {",
+        "    string s = 'RADAR ' + r + ' m (' + l.Count + ')';",
+        "    if (nb > 1) { s = s + ' [' + (i + 1) + '/' + nb + ']'; }",
+        "    int deb = i * par;",
+        "    int fin = deb + par;",
+        "    if (fin > l.Count) { fin = l.Count; }",
+        "    for (int k = deb; k < fin; k++) {",
+        "      IEntity e = l[k];",
+        "      float d = Vector3.Distance(basePos, e.Position);",
+        "      s = s + '\\n' + e.Type.ToString() + ' ' + e.Name + ' #' + e.Id + ' ' + (int)d + 'm';",
+        "    }",
+        "    if (deb >= l.Count) { s = s + '\\n-'; }",
+        "    ILcd lcd = st.GetDevice<ILcd>(ecr[i]);",
+        "    if (lcd != null) { lcd.SetText(s); ecrits = ecrits + 1; }",
+        "  }",
+        "  UnityEngine.Debug.Log('APP-TOOLS: radar ' + l.Count + ' entites sur ' + ecrits + ' ecran(s)');",
         "}",
         "void Frontier_RadarScan() {",
         "  Frontier_Trace('radar');",
@@ -2215,6 +2572,53 @@ def _arbre(info: dict, decon: dict) -> str:
         "    if (l3 != null) { l3.SetText(s); }<nl>"
         "  }<nl>"
         "}<nl>"
+        # RAFRAICHIR TOUS : les ecrans d'outils ont chacun leur contenu ;
+        # le tri se rafraichit en remettant le defilement a zero. Les
+        # fonctions vivent dans d'autres etats du meme arbre (classe
+        # fusionnee par le moteur). ECRAN_LOG/DECON ne sont pas
+        # re-calculables (rapport de la derniere action).
+        "static bool Frontier_EcransAutoOn = false;<nl>"
+        "void Frontier_ToutRafraichir() {<nl>"
+        "  Frontier_Trace('tout rafraichir');<nl>"
+        "  if (LocalStructure == null) { return; }<nl>"
+        "  Frontier_AfficherSonde();<nl>"
+        "  Frontier_TrsRapLister();<nl>"
+        "  Frontier_StatsAfficher();<nl>"
+        "  if (Frontier_RadarMaison == null) { Frontier_RadarMaison = "
+        "LocalStructure; }<nl>"
+        "  Frontier_RadarAfficher(Frontier_RadarRange);<nl>"
+        "  UnityEngine.Debug.Log('APP-TOOLS: tous les ecrans "
+        "rafraichis');<nl>"
+        "}<nl>"
+        # AUTO : substitut au capteur volumetrique (non expose par l'API
+        # mod, verifie dans la decompilation) : boucle CallLater qui
+        # rafraichit les ecrans d'outils toutes les 10 s, HORS dialogue
+        # (pattern radar auto). SANS Frontier_AfficherSonde : le defilement
+        # du tri se chaine tout seul, un rappel par tick empilerait les
+        # chaines et accelererait le scroll.
+        "void Frontier_AutoEcrans() {<nl>"
+        "  Frontier_Trace('auto ecrans');<nl>"
+        "  if (Frontier_EcransAutoOn) { return; }<nl>"
+        "  if (LocalStructure == null) { return; }<nl>"
+        "  Frontier_EcransAutoOn = true;<nl>"
+        "  UnityEngine.Debug.Log('APP-TOOLS: auto ecrans demarre (10 "
+        "s)');<nl>"
+        "  CallLater(10.0f, Frontier_AutoEcransTick);<nl>"
+        "}<nl>"
+        "void Frontier_AutoEcransTick() {<nl>"
+        "  if (!Frontier_EcransAutoOn) { return; }<nl>"
+        "  Frontier_TrsRapLister();<nl>"
+        "  Frontier_StatsAfficher();<nl>"
+        "  if (Frontier_RadarMaison == null) { Frontier_RadarMaison = "
+        "LocalStructure; }<nl>"
+        "  Frontier_RadarAfficher(Frontier_RadarRange);<nl>"
+        "  CallLater(10.0f, Frontier_AutoEcransTick);<nl>"
+        "}<nl>"
+        "void Frontier_AutoStopEcrans() {<nl>"
+        "  Frontier_Trace('auto ecrans stop');<nl>"
+        "  Frontier_EcransAutoOn = false;<nl>"
+        "  UnityEngine.Debug.Log('APP-TOOLS: auto ecrans stoppe');<nl>"
+        "}<nl>"
         "void Frontier_ListeAide() {<nl>"
         "  Frontier_Trace('aide atelier');<nl>"
         "  OpenHtmlWindow('Console atelier - aide', "
@@ -2225,15 +2629,16 @@ def _arbre(info: dict, decon: dict) -> str:
            '  NPCName: "Console d\'atelier"\n'
            + _vars_memoire() +
            '  Output: "Atelier : liez vos blocs par leur NOM. Le tri '
-           'ventile par sous-categorie (voir LISTER). RAFRAÎCHIR relance '
-           f'le defilement ({LCD_SCROLL_S} s)."\n'
+           'ventile par sous-categorie (voir LISTER). RAFRAÎCHIR TOUS '
+           f'refait tous les ecrans ; AUTO les refait ({LCD_SCROLL_S} '
+           's)."\n'
            f'  Functions: "{fonc}"\n'
            # charge le prefixe dans le miroir static DES L'ENTREE : l'auto
            # (CallLater) lit Frontier_Pref hors etat, ou AddToGlobalVar
            # echoue. Sans ca l'auto ne faisait rien (vecu 18/11).
            "  Execute: \"Frontier_ChargePref(); Frontier_Trace('atelier');\"\n"
-           '  Option_1: "RAFRAÎCHIR / relancer l\'écran"\n'
-           '  OptionExecute_1: "Frontier_AfficherSonde()"\n'
+           '  Option_1: "RAFRAÎCHIR TOUS les écrans"\n'
+           '  OptionExecute_1: "Frontier_ToutRafraichir()"\n'
            '  OptionNext_1: Frontier_AppAtelier\n'
            '  Option_2: "TRIER le coffre TRI"\n'
            '  OptionExecute_2: "Frontier_TrierTri()"\n'
@@ -2255,8 +2660,14 @@ def _arbre(info: dict, decon: dict) -> str:
            '  OptionNext_9: Frontier_AppAtelier_Decon\n'
            '  Option_10: "OUTILS RAPIDES (transfert, stats, radar)"\n'
            '  OptionNext_10: Frontier_AppAtelier_Outils\n'
-           '  Option_11: "Quitter"\n'
-           '  OptionNext_11: End\n'
+           '  Option_11: "AUTO écrans (10 s)"\n'
+           '  OptionExecute_11: "Frontier_AutoEcrans()"\n'
+           '  OptionNext_11: Frontier_AppAtelier\n'
+           '  Option_12: "STOP AUTO écrans"\n'
+           '  OptionExecute_12: "Frontier_AutoStopEcrans()"\n'
+           '  OptionNext_12: Frontier_AppAtelier\n'
+           '  Option_13: "Quitter"\n'
+           '  OptionNext_13: End\n'
            '}\n'
            '{ +Dialogue Name: Frontier_AppAtelier_Apprendre\n'
            '  NPCName: "Console d\'atelier"\n'
@@ -2377,21 +2788,63 @@ def _arbre(info: dict, decon: dict) -> str:
            '  Option_5: "VIDER les containers TRASH"\n'
            '  OptionExecute_5: "Frontier_TrashVider()"\n'
            '  OptionNext_5: Frontier_AppAtelier_Outils\n'
-           '  Option_6: "Retour"\n'
-           '  OptionNext_6: Frontier_AppAtelier\n'
+           f'  Option_6: "TRANSFERT RAPIDE TR_* (numerote, ecran '
+           f'{TRSRAP_LCD})"\n'
+           # l'Execute d'un etat ne se declenche PAS a la navigation (vecu
+           # 09/12 : liste perimee a l'ouverture) : le refresh se met sur
+           # l'OptionExecute de l'option D'ENTREE, lui est garanti.
+           '  OptionExecute_6: "Frontier_TrsRapLister()"\n'
+           '  OptionNext_6: Frontier_AppAtelier_TrsRap\n'
+           '  Option_7: "Retour"\n'
+           '  OptionNext_7: Frontier_AppAtelier\n'
            '}\n'
            '{ +Dialogue Name: Frontier_AppAtelier_Transfert\n'
            '  NPCName: "Console d\'atelier"\n'
-           '  Output: "Tapez SOURCE>DEST sur cette structure, ou '
-           'SOURCE>#ID:DEST pour une autre structure chargee (ID visible '
-           'dans le menu P)."\n'
+           '  Output: "Tapez SOURCE>DEST : deux coffres de CETTE '
+           'structure. Ou SOURCE>@VAISSEAU:DEST pour un coffre du '
+           'vaisseau nomme (menu P, amarre ou charge autour) ; un meme '
+           'nom de coffre peut exister sur deux structures sans '
+           'conflit."\n'
            '  Input: "SOURCE>DEST :"\n'
            f'  Functions: "{_fonc_transfert()}"\n'
            '  Option_1: "TRANSFERER"\n'
            '  OptionExecute_1: "Frontier_Transferer()"\n'
            '  OptionNext_1: Frontier_AppAtelier_Outils\n'
+           '  Option_2: "REFAIRE le dernier transfert"\n'
+           '  OptionExecute_2: "Frontier_TransRejouer()"\n'
+           '  OptionNext_2: Frontier_AppAtelier_Transfert\n'
+           '  Option_3: "Retour"\n'
+           '  OptionNext_3: Frontier_AppAtelier_Outils\n'
+           '}\n'
+           '{ +Dialogue Name: Frontier_AppAtelier_TrsRap\n'
+           '  NPCName: "Console d\'atelier"\n'
+           f'  Output: "Transfert rapide : la liste des structures avec '
+           'des coffres TR_* (structures chargees, 10 km) est sur '
+           f'l\'ecran {TRSRAP_LCD}, rafraichie a chaque action."\n'
+           f'  Functions: "{_fonc_trsrap()}"\n'
+           '  Execute: "Frontier_TrsRapLister();"\n'
+           '  Option_1: "VALIDER un transfert (1-3)"\n'
+           '  OptionNext_1: Frontier_AppAtelier_TrsRapSaisie\n'
+           '  Option_2: "REFAIRE le dernier transfert"\n'
+           '  OptionExecute_2: "Frontier_TrsRapRejouer()"\n'
+           '  OptionNext_2: Frontier_AppAtelier_TrsRap\n'
+           '  Option_3: "RAFRAICHIR (efface le rapport)"\n'
+           '  OptionExecute_3: "Frontier_TrsRapRaz()"\n'
+           '  OptionNext_3: Frontier_AppAtelier_TrsRap\n'
+           '  Option_4: "Retour"\n'
+           '  OptionNext_4: Frontier_AppAtelier_Outils\n'
+           '}\n'
+           '{ +Dialogue Name: Frontier_AppAtelier_TrsRapSaisie\n'
+           '  NPCName: "Console d\'atelier"\n'
+           '  Output: "Tapez le numero SOURCE, un tiret, puis le numero '
+           'DESTINATION (ex. 1-3 ; 1>3 marche aussi). Tous les TR_* de '
+           'la source vont dans les TR_* de la destination."\n'
+           '  Input: "SOURCE-DESTINATION (ex. 1-3) :"\n'
+           '  Option_1: "VALIDER"\n'
+           '  OptionExecute_1: "Frontier_TrsRapTransferer()"\n'
+           '  OptionNext_1: Frontier_AppAtelier_TrsRap\n'
            '  Option_2: "Retour"\n'
-           '  OptionNext_2: Frontier_AppAtelier_Outils\n'
+           '  OptionNext_2: Frontier_AppAtelier_TrsRap\n'
            '}\n'
            '{ +Dialogue Name: Frontier_AppAtelier_Radar\n'
            '  NPCName: "Console d\'atelier"\n'

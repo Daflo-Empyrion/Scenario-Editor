@@ -2112,7 +2112,9 @@ fausses :
 - `MovementController` : 4 valeurs (`GroundMovement`, `BigSizeFly`,
   `SmallSizeFly`, `SmallSizeSwim`).
 - `AlertSensor` : `FriendAlertRadius`/`FriendAlertProbability` valent **0**
-  par defaut (aucune propagation entre allies) ; `AlertFromFriendDeath` 60 ;
+  par defaut (aucune propagation entre allies) — **a laisser a 0** : une
+  valeur non nulle est un amplificateur du crash de recyclage des cibles IA
+  (section « ArgumentNullException … key », 08/12) ; `AlertFromFriendDeath` 60 ;
   `AlertLevelDrop` 10 ; `NoiseMaxDistance` 50.
 - `FearSensor` : `MaxFear` 50, `FearFromFriendDeath` 15 ; `HideSensor`
   `AlertMitigationFactor` 1 ; `BodySensor` faim/soif 0.
@@ -2161,3 +2163,415 @@ de `resources.assets`) et `scan_poi_group_blueprints` (erreur).
   de ~2 M de cases fige le client, la refuser.
 - **Mise en oeuvre** : `core/console_apps.py` (`_fonc_decon`), page d'aide
   `SharedData/Console_Aide.html`.
+
+
+## Troupes de debarquement : capteur « BA » seul = defenseur ignore (06/12/2026)
+- **Symptome** : un transport de base lache ses soldats ; ils attaquent les
+  structures mais le joueur peut passer devant eux, et tuer l'un d'eux ne
+  declenche aucune reaction des autres.
+- **Cause** : `ZiraxMinigunBaseAttack` / `ZiraxShotgunBaseAttack` remplacent
+  le `VisionSensor` du parent par `VisibleSubTypes: "BA"` (bases seulement).
+  Le `TargetSensor` herite contient bien `Player`, mais la vision ne le voit
+  pas : l'entite ne peut pas acquerir le defenseur comme cible.
+- **Correctif** : `VisibleTypes` avec
+  `Player,HV,SV,CV,BA,PlayerBike,NPCFighter,EnemyDrone` et `TargetSensor`
+  avec `BA` + `Player` ; vitesses du Zirax normal (0.3 / 0.8 / 1.5).
+- **Controle** : `scan_base_attack_vision` (prelaunch, warning) + test
+  `tests/test_launch_check.py` ; la vision reste BA-only = alerte.
+
+
+## Attaques de base : pas de fourchette aleatoire par transport (06/12/2026)
+- **Symptome** : on veut 2 a 5 transports de troupes par attaque et 5 a 10
+  soldats par transport, avec une part de hasard.
+- **Cause** : `FactionWarfare.ecf` n'expose pas de `CountMinMax` par
+  transport. Le nombre de transports se regle par `OptimalCount`/`MinCount`
+  du scenario ; l'effectif d'un transport par `CountLvl1` +
+  `CountPerLevel * niveau`. Le seul hasard natif est le prix de la vague
+  (`BaseAttack_ScenarioPrice`) et le choix de la variante de scenario.
+- **Correctif applique** : variantes `BALevel*`/`BAT*` a 2/3/4/5 transports
+  (`MinCount: 2`, `OptimalCount: 5`, `MaxPriceMultiplier: 5`) ; transports
+  a 5 soldats au niveau 1, ~10 au niveau 10 (`CountLvl1` 5,
+  `CountPerLevel` 0.5 ; 2+3 et 0.25 pour les deux rampes).
+- **Limite** : ce n'est pas un tirage uniforme 5-10 par transport ; un vrai
+  `Random(5,10)` demanderait un script C#/PDA accroche a l'attaque de base.
+- **Contrainte** : `MaxSpawnedEnemies` 60 en solo / 20 en multi ; 5x10
+  soldats + drones peut plafonner en multi et peser sur les performances.
+
+
+## ScenarioGroup sans Scenario : repli Zirax passif (06/12/2026)
+- **Symptome** : une attaque est annoncee par une faction (ex.
+  Wastelanders) ; le log dit « BA attack: Scenario not found: price 37 for
+  faction [Wastelanders] », puis des unites **Zirax** apparaissent et
+  restent passives, meme quand on leur tire dessus.
+- **Cause** : le `FactionSettings` declare `ScenarioGroup: X` mais aucun
+  `Scenario` n'a `IsInGroups: "X"` ; le moteur prend un scenario de repli
+  (Zirax) et les unites gardent la faction Zirax, neutre/alliee au joueur.
+- **Correctif** : un `TroopTransport<Faction>Small` + 4 variantes
+  `BAT1..4` `IsInGroups: "<X>"` par faction manquante ; 18 factions
+  concernees (Wastelanders, UCH, Trader, Polaris, etc.).
+- **Controle** : `prelaunch`/`scan_warfare` 0 erreur, boot dedie 504.
+
+
+## Warning `RingAura04` : prefab `DestroyBlocksWeapon` (07/12/2026)
+- **Symptome** : chaque tir des troupes de base spamme
+  « The referenced script on this Behaviour (Game Object 'RingAura04') is
+  missing! » (et une ligne `<null>`).
+- **Cause** : le particle `RingAura04` du prefab vanille
+  `DestroyBlocksWeaponPrefab` porte un MonoBehaviour dont le script n'est
+  pas dans la build. L'item `DestroyBlocksWeapon` (arme anti-blocs des
+  soldats de base) utilise ce mesh.
+- **Correctif** : remplacer le `Meshfile` de `DestroyBlocksWeapon` par
+  `EMPAttackBlocksWeaponPrefab` (propre). La classe `DestroyBlocks` et les
+  stats (45, x10 metal, x20 hull) sont conservees ; le prefab fautif n'est
+  plus instancie.
+- **Limite** : le modele tenu change (arme EMP au lieu de l'arme anti-blocs) ;
+  les degats anti-blocs restent ceux de `DestroyBlocks`.
+
+
+## Overflow `ConditionService` : `FactionSettings` incomplets (07/12/2026)
+- **Symptome** : `ba w <scenario> 40` sur une faction ajoutee levait
+  `OverflowException: Value was either too large or too small for an
+  Int32` dans `ConditionService.BuildTemplate` (`Convert.ToInt32(double)`),
+  et `BaseAttack Units:` restait vide.
+- **Cause** : les `FactionSettings` des 18 factions sans base attack
+  n'avaient pas les enfants `BaseAttack_TargetBaseSuitability`,
+  `BaseAttack_TimeBetweenAttacks`, `BaseAttack_ScenarioPrice` ; le service
+  calculait un prix/condition avec une valeur manquante (0), d'ou une
+  division par zero / `Infinity`, refusee par `Convert.ToInt32`.
+- **Correctif 1** : ajouter les trois enfants standard (12001/20, 30/10 h,
+  25-40/110-130/200-232, multiplicateur 0.1) aux 18 `FactionSettings`.
+- **Deuxieme cause** : `ConditionService.BuildTemplate` fait
+  `Convert.ToInt32(Selection.colorInitialized * (float)prix)` ; ce float
+  est le `RequestedUnitStrengthMultiplier` du `Child Unit`. Les 72 nouveaux
+  scenarios `BAT1..4` ne l'avaient pas -> NaN -> overflow.
+- **Correctif 2** : ajouter `RequestedUnitStrengthMultiplier: 1` aux 72
+  (`XenuBAT`/`RadosBAT` l'avaient deja) **et aux 16 `BALevel`** Zirax, qui
+  ne l'avaient pas non plus (attaque Zirax prix 33 : 1 transport).
+- **Controle** : `prelaunch` 0 erreur, boot dedie 504 ; tester
+  `ba w WastelandersBAT1 40` (2 transports) et `WastelandersBAT4 80` (5).
+
+## `ba w` debug : overflow client `ConditionService` (07/12/2026)
+- **Symptome** : `ba w <scenario> 40` leve encore
+  `OverflowException` dans `ConditionService.BuildTemplate` alors que les
+  `FactionSettings` et `RequestedUnitStrengthMultiplier` sont corrects.
+- **Cause** : `ba w` passe par le chemin **debug client**
+  (`DatabaseSettingsConnectionToken` -> `DriveManager`/`FileHelper` ->
+  `ConditionService`/`FileConverter`), distinct du **scheduler d'attaque
+  serveur**. Le `Selection.colorInitialized` du `FileConverter` n'est pas
+  le `RequestedUnitStrengthMultiplier` (champ obfusque, table de chaines
+  chiffree).
+- **Contournement** : tester une **vraie** attaque (laisser le scheduler
+  Wastelanders); le chemin serveur spawn les unites et logue
+  `BaseAttack Units:`. Le debug `ba w` peut rester casse (bug client
+  vanilla) sans bloquer le gameplay.
+
+## Attaque de base : 1 transport au lieu de 2-5 (07/12/2026)
+- **Symptome** : l'attaque reelle spawn 1 transport malgre
+  `OptimalCount: 2-5` / `MinCount: 2`.
+- **Cause** : le transport `TroopTransport*Small` coutait 16 CP
+  (19.98 au niveau 1) ; le prix d'attaque 37 n'en achete qu'un. `MinCount`
+  n'est pas une garantie si le budget ne suit pas.
+- **Correctif** : `CommandPointsLvl1: 4`, `CommandPointsPerLevel: 1` sur
+  les 24 transports small ; 5 transports = 20 CP, dans le prix 37.
+- **Revenu en arrière (08/12/2026, 1.1.1)** : ce coût bas amplifiait le
+  crash moteur `ArgumentNullException … key` (voir section ci-dessous) ;
+  les 24 transports sont revenus au coût vanille `16` / `3.98` avec
+  `MinCount: 1` sur leurs 84 scénarios, contrôlé par
+  `scan_base_attack_stability`.
+
+## Troupes passives : `HideSensor` du `ZiraxShotgun` (07/12/2026)
+- **Symptome** : sur 6 soldats debarques, 4 ne bougent pas (3 fusils a
+  pompe + 1).
+- **Cause** : `ZiraxShotgun` porte `HideSensor AlertMitigationFactor: 0.6`,
+  herite par `ZiraxShotgunBaseAttack` ; les fusils a pompe restent passes.
+- **Correctif** : `HideSensor AlertMitigationFactor: 0` sur la variante de
+  base + `ViewAngle: 180` sur les capteurs des deux variantes (110 -> 180).
+- **Suite (183)** : `HideSensor`/`ViewAngle` ne suffisaient pas ;
+  `ZiraxShotgun` porte aussi des `Hints` d'embuscade
+  (`AttackApproachTarget: 90`, `AttackRoarBeforeAttack: 1`,
+  `AttackWaitAfterAttack: 4`, `FireWeaponDurationMultiplier: 0.1`). Les
+  remplacer dans `ZiraxShotgunBaseAttack` par ceux du Zirax normal
+  (`AttackApproachTarget: 0`, `AttackOptimalDistance: 20`,
+  `AttackWaitAfterAttack: 2`, `AttackMaxCount: 3`, sans roar).
+- **Transport qui repart sans déposer** : comportement natif de
+  `DroneTroopsTransportBaseAttackSmall` quand le point de dépose est
+  bloqué ; le scénario fournit 4 transports, 3 déposent. Pas de donnée à
+  corriger.
+
+## Butin : 20 entrées par conteneur et dilution (07/12/2026)
+- **Symptôme** : 57 classes de civils partagent un conteneur de 3 entrées
+  avec `Count: 1` ; 42 classes de fusiliers en partagent un de 6. Chaque
+  kill redonne les mêmes objets, et un tirage peut ne rien donner.
+- **Cause** : le moteur boucle sur les index `Name_i`/`Group_i` **0..19**
+  (au-delà, la ligne est écrite mais jamais lue) ; `Count` est le nombre
+  de tirages, pas une garantie. Enrichir un conteneur **dilue** les
+  entrées existantes : un keycard à 0,2 dans 5 entrées ne pèse plus pareil
+  dans 18. Les `LootGroup` sont le réservoir (jusqu'à 47 items observés),
+  pas les `Name_x`.
+- **Correctif** : remplir les index libres avec des `Group_x` (pas
+  seulement des `Name_x`), monter `Count` (2-4 selon la famille), garder
+  les objets de progression (keycards, rapports) en tête avec un poids
+  renforcé, et ajouter une couche rare à poids faible. Ne jamais dépasser
+  l'index 19. Contrôle : `scan_loot_references` + `scan_container_slots`.
+- **Limite** : la sémantique exacte de `Count`/`param1` (tirage pondéré ou
+  probabilité indépendante) n'est pas documentée ; le rendu réel se
+  vérifie en jeu, la simulation ne prouve que la table.
+- **Groupe commenté = groupe absent** (07/12/2026) : `PistolAmmo` était
+  commenté dans `LootGroups.ecf` (`# { +LootGroup Name: PistolAmmo`) mais
+  référencé par 6 conteneurs. Le jeu jette au démarrage
+  `System.Exception: Missing lootgroup 'PistolAmmo' in container 16`
+  (`ConnectionLoader.TestOptions`), avant même de charger le playfield.
+  Un scan qui compte les lignes commentées comme des définitions ne voit
+  rien : `scan_loot_references` ignore désormais tout ce qui suit `#` et
+  un test pytest couvre le cas. Corriger la référence, pas le commentaire.
+
+## Butin des prefabs : `LootList` de bloc et `Count: 1` (07/12/2026)
+- **Symptôme** : les cargos, frigos, armoires et caisses tribales des POI
+  ne donnent qu'une seule pile, souvent la même.
+- **Cause** : un bloc conteneur (`CargoContainerSmall`, `FridgeMS`,
+  `TribalBox`, `ScifiContainer1`…) porte `LootList: N` dans
+  `BlocksConfig.ecf` ; `N` est l'Id du conteneur dans `Containers.ecf`.
+  La plupart sont à `Count: 1` : 19 entrées ne changent rien, un seul
+  tirage sort. Le prefab `.epb` n'a pas à être modifié : le moteur lit le
+  `LootList` du bloc. 68 (45 567 instances) et 76 (26 870) dominent.
+- **Correctif** : `Count: 2` sur les conteneurs pauvres, groupes
+  `Frontier_*`/thématiques dans les index libres, remplacement de 3
+  entrées dans 68 (plein). Les rares restent à 0,3-0,5 % sur les gros
+  volumes (un cargo de fret peut avoir 1 500 conteneurs) et 1-2 % sur les
+  petits.
+- **Vides volontaires** : 1, 3, 13, 23, 25, 37, 47, 106 (réservoirs
+  O2/carburant/pentaxid, attachments drill/saw, AIDroneBay) ne sont pas
+  des coffres. 91/93 sont des tables internes Eleon (Progenitor) : ne pas
+  les créer.
+- **Contrôle** : `scan_loot_references` vérifie chaque `LootList` de
+  `BlocksConfig` (conteneur existant, vide non déclaré, `Count: 1` +
+  pool pauvre) ; test pytest. Le boot dédié ne voit pas ces références :
+  c'est le scan qui fait foi.
+- **Limite** : les conteneurs sont remplis au spawn du POI. Un POI déjà
+  généré peut garder son ancien contenu ; un POI neuf, un reset de
+  playfield ou une nouvelle partie utilise les nouvelles tables.
+
+## POI de faction : `BlueprintFileNames` et variantes (07/12/2026)
+- **Symptôme** : une seule base et une seule mine par faction, le même
+  prefab sur toutes les planètes ; 2 411 prefabs du scénario ne sont
+  listés dans aucun groupe.
+- **Cause** : les groupes `Conflict<Faction>Bases`/`Mines` de
+  `Prefabs/_PoiGroupsConfig.yaml` ne listent qu'un prefab dans
+  `Filters.BlueprintFileNames` ; le jeu tire au hasard dans cette liste.
+  `CountMinMax: [1,1]` : la variété ne change pas le nombre de POI.
+- **Correctif** : ajouter 2-6 variantes de la même faction dans la liste.
+  Prendre des prefabs **petits avec un cœur** (bases 45-2 700 blocs,
+  quelques exceptions 5-15 k ; mines 500-12 k), proches des prefabs
+  actuels : les gros capitales/villes échouent au placement (« Placing
+  FAILED after 2001 max iterations »). Exclure story/quest, joueurs,
+  astéroïdes, vaisseaux spatiaux et prefabs de test.
+- **Contrôle** : `scan_poi_group_blueprints` vérifie que chaque entrée a
+  un `.epb` et un en-tête valide ; prelaunch 0 erreur, boot dédié 504
+  playfields, aucune ligne de placement en échec.
+- **Limite** : `core/conflict_warfare.py` régénère ces listes avec **un**
+  prefab par faction ; une régénération écrase les variantes. Relancer
+  `C:/Dev/_frontier_tools/poi_variants.py` après. Les playfields déjà
+  générés gardent leurs POI ; un playfield neuf/reset montre les variantes.
+
+## Vaisseaux : `SpaceVessel` groupes, `PlanetVessels` prefabs (07/12/2026)
+- **Symptôme** : 17 prefabs pour 456 entrées `PlanetVessels`, 10 noms pour
+  37 entrées `SpaceVessel` ; 554 prefabs de vaisseaux ne servent jamais.
+- **Cause** : `PlanetVessels > - Name:` attend un **prefab** (le prelaunch
+  le vérifie) ; `SpaceVessel > - Name:` accepte un **groupe** ou une
+  classe. Les pools sont les `GroupName` d'en-tête des `.epb`
+  (`OPVWarlordT3`, `FreighterUCH`, `OPVFarrT3`…). Le générateur
+  `core/conflict_warfare.py` écrit un seul prefab par faction.
+- **Correctif** : (A) remplacer les groupes `SpaceVessel` à un seul
+  membre par des pools de même rôle ; (B) rotation déterministe des
+  `PlanetVessels` parmi les prefabs du même groupe/faction (même nombre
+  de patrouilleurs) ; (C) pilote `OPVUCHT4` dans `GS_ConflictArid`, le
+  contrôle acceptant désormais les groupes ; (D) épaves Immobile
+  (`JunkYardSpaceCV`, `CrashedShip`, `Graveyard`) loin des routes.
+- **Secteurs vides** : `SpaceEmpty` (59 références dans `Sectors.yaml`)
+  n'avait aucune `SpaceVessel` : 0 vaisseau en jeu. Ajout d'un bloc
+  `DroneBaseSetup.Fixed > MainDroneBase > SpaceVessel` avec 2 cargos,
+  3 patrouilles et 1 épave. Sans ce bloc, remplacer des noms ne crée
+  aucun vaisseau dans un secteur vide.
+- **Généralisation** : 31 templates `space_dynamic.yaml` supplémentaires
+  + `LavaTorched_Orbit` + `GS_Ashon2Orbit` reçoivent un cargo et une
+  patrouille Pirates `Probability: 1`. Audit : 91/119 templates
+  planétaires avec `Conflict*` (27 Sol sûr, GS_Akua tutoriel), 66/91
+  dynamiques avec trafic garanti, 11/13 statiques. Exclus : Sol, warp
+  targets, instances Story. Rapport
+  `C:/Dev/_frontier_tools/galaxy_conflict_audit.txt`.
+- **Schéma `DroneBaseSetup`** : sous un `DroneBaseSetup:` **vide**,
+  `SpaceVessels:` doit être un **item de liste** (`- SpaceVessels:`,
+  6 espaces) ; sinon YamlDotNet jette `Expected 'SequenceStart', got
+  'MappingStart'` et le playfield ne charge pas (vécu `Unrir AF1` au boot
+  dédié). Sous un item existant (`- FreeDrones:`), `SpaceVessels:` est
+  une clé sœur à 8 espaces. 9 templates corrigés après le boot.
+- **Contrôle** : `_check_vessel_prefabs` reçoit `prefabs + groupes` ;
+  prelaunch 0 erreur ; boot 504 playfields ; aucune ligne
+  `Blueprint ... not found` ni `Placing FAILED`.
+- **Limite** : la résolution d'un **groupe** dans `PlanetVessels` n'est
+  pas prouvée en jeu (le pilote sert à ça) ; si elle échoue, revenir à
+  la rotation de prefabs (B). Les vaisseaux sont posés à la création du
+  playfield : les parties existantes gardent leur trafic, un reset/nouvelle
+  partie montre les variantes.
+
+## `pf` sur playfield dynamique : crash client (07/12/2026)
+- **Symptôme** : après la commande `pf` sur le secteur Dambes
+  (`NitrogenIce_Orbit`), écran envahi de couleurs vives (2-3 teintes) et
+  console saturée d'erreurs.
+- **Cause** : `pf` recharge le playfield courant et cherche
+  `Playfields/<nom du secteur>/playfield_debug.yaml`. Les playfields
+  **dynamiques** (`space_dynamic.yaml`, ex. `NitrogenIce_Orbit`) n'ont pas
+  ce dossier : `Sector for playfield 'Dambes Sector' not found` puis
+  `DirectoryNotFoundException`, suivi de **1 636 `ArgumentNullException`**
+  dans `NetworkEventArgs.CleanActivator` / `MBS.Update`. Le rendu reste
+  cassé après la cascade.
+- **Correctif** : ne pas utiliser `pf` sur un playfield dynamique.
+  Redémarrer le client et recharger la sauvegarde ; la partie est
+  récupérable. Pour voir de nouveaux vaisseaux dans un secteur déjà
+  généré, il faut un playfield neuf ou une nouvelle partie — `pf` n'est
+  pas un reset fiable.
+- **Trafic** : Dambes utilise `NitrogenIce_Orbit`, pas `SpaceEmpty` ; son
+  template `space_dynamic.yaml` n'avait que des vaisseaux aléatoires
+  (probabilités 0,1-0,8, liés aux territoires). Ajout d'un cargo et d'une
+  patrouille pirates `Probability: 1` pour garantir du trafic dans les
+  nouvelles orbites NitrogenIce.
+
+## `ArgumentNullException … Parameter name: key` en boucle pendant une attaque de base (08/12/2026)
+- **Symptôme** : sur Contact Point Alpha, pendant une attaque de la base du
+  joueur, le log client émet **toutes les 100 ms** `-ERR- Exception on
+  playfield 'Contact Point Alpha'` +
+  `ArgumentNullException: Value cannot be null. Parameter name: key`, pile
+  `TextFileListConnectionToken.Update` ← `DialogTypeConnectionToken.Update` ←
+  `NodeCollectionConnectionToken.Update` ← `QueueQueue.AllocateSymbol` ←
+  `World.UnregisterAddin` ← `MenuSiteConnectionToken.AllocateDockingPane` ;
+  la session finit par se fermer. Les lignes
+  `BA attack: not attacking as there is an ongoing attack (allowed=1,
+  ongoing=10)` qui précèdent sont **informatives** (`-LOG-`), pas la cause.
+- **Cause** (prouvée dans le IL du DLL 5232, `ilspycmd -il`) : bug moteur
+  dans la tenue des cibles de l'IA. Rien dans le scénario ne la déclenche.
+  1. Chaque NPC a un capteur de cibles (`BitmapDictionaryConnectionToken`) :
+     une liste de jetons (`ServerResolverConnectionToken`), chacun pointant
+     une entité. Les jetons sont recyclés dans un **pool statique commun à
+     tous les capteurs** (`GroupTableConnectionToken`).
+  2. À chaque scan (3 à 5 s) le capteur remplit une file de retrait par deux
+     chemins : `RebuildClient` y met les jetons éloignés de plus de 1,2 × la
+     distance de détection, `UpdatePartition` les jetons « propagés » (drapeau
+     `firstMessage`, posé par `DeletePage` pour une cible transmise par un
+     autre NPC dans `BAISubSelectorSelectTarget`). Un jeton propagé **et**
+     éloigné part **deux fois** dans la file.
+  3. La vidange (`DeployXmlFile`) ne dédoublonne pas : la seconde passe
+     retire de la liste, dispose (`RemoveSymbol` : entité, bloc et capteur
+     mis à `null`) et **rend le jeton au pool une seconde fois**.
+  4. Le pool resort ensuite ce même objet à deux enregistrements. Quand
+     l'un des deux le libère, l'autre capteur garde en liste un jeton disposé.
+  5. Le minuteur par cible du comportement de groupe
+     (`TextFileListConnectionToken.Update`, tick de **0,1 s** — d'où les
+     100 ms du log) fait `Dictionary<entité,float>.ContainsKey(jeton.entité)`
+     sans garde sur ce jeton → `ArgumentNullException`, une fois par tick, et
+     avorte la mise à jour du playfield à chaque fois. Pile réelle :
+     `World.UnregisterAddin` → `QueueQueue.AllocateSymbol` (gestionnaire IA)
+     → `NodeCollectionConnectionToken.Update` (AIController) →
+     `DialogTypeConnectionToken.Update` (AIBehavior) → minuteur.
+  Les noms sont ceux de l'obfuscateur : aucune parenté avec les dialogues.
+  Le capteur de vision (`BookmarkLayoutConnectionToken`) teste, lui, le jeton
+  nulle : l'état « jeton périmé en liste » est prévu par le moteur.
+- **Ce que dit le log** : 7 exceptions en 0,5 s (12:58:10,95 → 12:58:11,45,
+  une par tick), une à 12:58:17, sortie propre à 12:58:19 (sauvegarde faite).
+  Aucune ligne ne nomme l'entité fautive. Attaques : des troupes
+  `ZiraxMinigunBaseAttack`/`ZiraxShotgunBaseAttack` étaient déjà là au
+  chargement (9 vagues en cours dans la sauvegarde), nouvelles attaques Zirax
+  à 12:22 (prix 29) et Wastelanders à 12:26 (prix 30), `ongoing=10` dès 12:28.
+- **Écartés** : le HV « fantôme » vu dans la session et les blocs RE2 de la
+  bibliothèque de blueprints n'ont aucun lien. Une vague d'attaque ne finit
+  que lorsque toutes ses unités ont disparu (`ConfigTokenConnectionToken`,
+  pas de délai) et elle est persistée dans la sauvegarde.
+- **Amplificateurs propres au scénario** (deux, tous deux corrigés en
+  1.1.1) :
+  1. **Cible partagée entre alliés** : `AlertSensor >
+     FriendAlertRadius/FriendAlertProbability` (défaut moteur 0, absent de
+     la vanille) ouvre un second canal de propagation, en plus de celui codé
+     en dur. Frontier 1.1.0 l'avait activé sur 13 entités (`ZiraxMinigun`,
+     `TalonGuardian`, Raptors, Crawlers, Cyborgs, Golem…) par la passe
+     « réalisme IA » de l'éditeur.
+  2. **Densité des attaques** : vanille petit transport 16 points /
+     2 soldats, grand 24 / 4-5 ; Frontier 1.1.0 : 24 petits transports à
+     **4 points / 5 soldats** (`FactionWarfare.ecf`, `Element Name: Unit`).
+     À prix égal (30) : jusqu'à 7 transports et 35 soldats. Chaque NPC de
+     plus ajoute un capteur qui scanne et propage.
+- **Correctif d'exposition (1.1.1)** : `FriendAlert` retiré des 13 entités
+  et levier supprimé de `core/ai_realism.py` ; les 24 petits transports
+  passent à 16 points / 3,98 par niveau, et le `MinCount` de leurs 84
+  scénarios de raid à 1 — sans ça, « Scenario not found » sous 40. À prix
+  30 : 1 transport et 5 soldats. Le canal codé en dur reste, au niveau
+  vanille.
+- **En cas de crash** : recharger la sauvegarde (tous les objets d'IA sont
+  reconstruits) ; tuer tous les attaquants, transports compris, sinon les
+  vagues restent. Ne pas confondre avec `pf` sur playfield dynamique
+  (section ci-dessus : `DirectoryNotFoundException` d'abord, autre cause).
+- **Contrôle** : `scan_base_attack_stability` (`core/config_hygiene.py`) →
+  avertissement pour un `FriendAlert` non nul ou un transport d'attaque à
+  moins de 12 points (les deux transports Zirax à 1 point sont la valeur
+  vanille). Test : `test_base_attack_stability_amplifiers_are_warned`.
+  L'état fautif lui-même (jeton vidé dans une liste) est runtime : aucun
+  contrôle ne le voit.
+
+## GetStructure(id) rend null sur un vaisseau AMARRE : « Structure non chargee »
+- **Symptome** : le transfert rapide listait bien la structure (elle est
+  dans les entites du playfield) puis refusait tout transfert vers/elle
+  avec « Structure non chargee » ; l'ID était pourtant correct.
+- **Cause** : `GetStructure(id)` du dialogue ne resout pas les structures
+  AMARREES a une autre (hoverbike, HV sur une BA) — elles sont visibles
+  dans `ClientPlayfield.Entities` et via `GetDockedVessels()`, mais la
+  resolution par id echoue.
+- **Correctif** : ne jamais re-resoudre par id dans une session de
+  dialogue : stocker la REFERENCE `IStructure` recue a la construction de
+  la liste (`core/console_apps.py`, `_fonc_trsrap` pour le transfert
+  rapide par numeros, `Frontier_TransVaisseau(nom)` pour designer un
+  vaisseau par son nom dans le transfert manuel `@VAISSEAU:DEST` —
+  l'ID n'est pas visible dans le menu P). Test :
+  `test_transfert_rapide_trs` (`tests/test_console_apps.py`, assert
+  `GetStructure(` absent du noeud).
+
+## Capteur volumetrique : invisible depuis l'API mod (dialogues et mini-mods)
+- **Symptome** : impossible de lire un capteur volumetrique depuis le code
+  de dialogue (pas de declenchement possible d'un rafraichissement
+  d'ecran par capteur).
+- **Cause** : l'API mod n'expose AUCUN capteur — zero occurrence
+  « sensor » dans la decompilation du ModApi 1.20.1, `DeviceTypeName` ne
+  contient que Container/Fridge/HarvestCntr/LCD/Light/Portal/Teleporter/
+  AmmoCntr, et `ILight` n'a pas d'etat on/off lisible (le pont circuit
+  capteur -> lampe -> lecture est donc indetectable aussi). Un capteur ne
+  pilote que des circuits (portes, lampes, leviers) cote jeu.
+- **Correctif** : boucle `CallLater` toutes les 10 s (pattern radar auto,
+  static guard, tourne hors dialogue) qui rafraichit les ecrans d'outils
+  — equivalent sans materiel (`Frontier_AutoEcrans`, menu principal de
+  la console d'atelier). Verifie en octets dans
+  `C:/Dev/empyrion_game_re/src_modapi/`.
+
+## Reservoirs de structure : FuelTank/OxygenTank/PentaxidTank rendent NULL si le bloc est absent
+- **Symptome** : `NullReferenceException at
+  DialogueFrontier_AppAtelier.Frontier_StatsAfficher()` en cliquant
+  RAFRAICHIR TOUS / STATS du vaisseau (log client
+  `Client_261209-181512-84`).
+- **Cause** : `IStructure.FuelTank` (idem OxygenTank, PentaxidTank)
+  rend **null** quand la structure n'a pas du tout le bloc correspondant
+  (vaisseau amarre sans reservoir, BA sans generateur...) — pas 0.
+- **Correctif** : ne jamais dererencer un tank directement ; lecteur
+  garde `Frontier_TxtTank(IStructureTank t)` (`t != null ? ... :
+  'n/a'`) dans `core/console_apps.py` ; controle pytest (aucun acces
+  brut `.FuelTank.Content` dans l'ECF genere).
+
+## IStructure.DamageLevel : fraction de blocs DETRUITS (pas les blocs abimes)
+- **Symptome** : la ligne « Degats % » de l'ecran STATS reste a 0 alors
+  que des blocs de la structure sont touches (PV entames).
+- **Cause** : `DamageLevel` est un RATIO global (doc API : « 0 = not
+  damaged at all .. 1 = completely damaged » ; IL client 1.20.1 :
+  `DamageLevel => A / B` sur l'objet stats de la structure). Un bloc
+  seulement abime n'entre pas dans le numerateur — il faut des blocs
+  DETRUITS. L'API n'expose pas les PV par bloc (`IBlock.Get` rend
+  type/shape/rotation/active), donc « % de blocs abimes » est
+  impossible depuis un dialogue.
+- **Correctif** : ligne renommee « Detruits % » (`core/console_apps.py`)
+  + note d'aide. A valider en jeu par Daflo : detruire un bloc complet
+  doit faire monter le % (si meme 0 avec blocs detruits, l'adaptateur
+  ne rafraichit pas la valeur et la ligne sera a retirer).

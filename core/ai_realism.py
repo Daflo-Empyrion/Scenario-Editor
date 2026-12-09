@@ -235,12 +235,12 @@ AQUATIC_GROUPS = ["Slimes", "SlimesWhite", "Otyughs", "MegalonopsesBrown",
                   "MegalonopsesGrey", "LizardMuleHerd"]
 WET_BIOMES = ("swamp", "marsh", "ocean", "lake", "water", "oasis", "river")
 
-# Perception de groupe (03/12/2026) : le moteur partage les niveaux
-# d'alerte entre amis via `FriendAlertRadius`/`FriendAlertProbability`
-# (defaut 0 = AUCUN partage) ; la peur se propage via FearSensor, et
+# Perception de groupe (03/12/2026) : la peur se propage via FearSensor, et
 # `HideSensor.AlertMitigationFactor` rend les embusques plus durs a reperer.
-FRIEND_ALERT = {"sentry": ("25", "0.7"), "scout": ("30", "0.8"),
-                "ambush": ("15", "0.5"), "tank": ("20", "0.6")}
+# PAS de `FriendAlertRadius`/`FriendAlertProbability` (retire le 08/12) : une
+# cible partagee entre allies declenche le bug de recyclage des cibles IA du
+# client (« ArgumentNullException … key » en boucle, docs/limites_moteur.md) ;
+# le defaut moteur 0, comme la vanille, est la valeur stable.
 PREY_FEAR = {"MaxFear": "50", "FearFromEnemy": "20",
              "FearFromFriendDeath": "20", "MaxFriendDistance": "25",
              "FearDrop": "8"}
@@ -865,12 +865,13 @@ def pass_behaviors(scenario: Path, apply: bool = False, store=None) -> dict:
 
 
 def pass_perception(scenario: Path, apply: bool = False, store=None) -> dict:
-    """P1.7 (03/12) : alerte partagee, peur des proies, embuscade, rythme.
+    """P1.7 (03/12) : peur des proies, embuscade, rythme.
 
-    Leves sur le client 1.20 : `FriendAlertRadius`/`Probability` (defaut 0 =
-    aucune propagation), `FearSensor` (absent des proies), `HideSensor`
+    Leves sur le client 1.20 : `FearSensor` (absent des proies), `HideSensor`
     (`AlertMitigationFactor`), et les Hints `AttackWaitAfterAttack`/
-    `AttackMaxCount`/`AttackRoarBeforeAttack` lus par les arbres."""
+    `AttackMaxCount`/`AttackRoarBeforeAttack` lus par les arbres. L'alerte
+    partagee (`FriendAlertRadius`/`Probability`) a ete retiree le 08/12 :
+    cf. le commentaire en tete du module."""
     rep = {"pass": "perception", "files": 0, "edits": 0, "details": []}
     path = scenario / "Content" / "Configuration" / "EClassConfig.ecf"
     text, eol = read_text_raw(path)
@@ -888,17 +889,6 @@ def pass_perception(scenario: Path, apply: bool = False, store=None) -> dict:
             continue
         n = 0
         corps = body(ent)
-        if arch in FRIEND_ALERT and "Child AlertSensor" in corps:
-            rad, prob = FRIEND_ALERT[arch]
-            lignes = []
-            if "FriendAlertRadius" not in corps:
-                lignes.append(f"FriendAlertRadius: {rad}")
-            if "FriendAlertProbability" not in corps:
-                lignes.append(f"FriendAlertProbability: {prob}")
-            if lignes:
-                new_text, k = add_entity_lines(new_text, ent, lignes,
-                                               child="AlertSensor")
-                n += k
         if arch == "prey" and "Child FearSensor" not in corps:
             new_text, k = add_entity_lines(
                 new_text, ent,

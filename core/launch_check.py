@@ -985,6 +985,8 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                                      scan_space_poi_groups,
                                      scan_sun_warp_targets,
                                      scan_static_probability,
+                                     scan_base_attack_vision,
+                                     scan_base_attack_stability,
                                      scan_custom_model_damage,
                                      scan_dark_faction_palette)
     issues: list[LaunchIssue] = []
@@ -1483,6 +1485,7 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                                      scan_factions_force_attack,
                                      scan_template_duplicate_outputs,
                                      scan_ai_config,
+                                     scan_is_hunting_inconnu,
                                      scan_poi_group_blueprints,
                                      scan_tech_tree_headers,
                                      scan_template_variant_recipes)
@@ -1646,6 +1649,44 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                         f"{' ...' if len(items) > 3 else ''})",
                 fix=fix))
 
+    # Especes avec IsHunting > 0 absentes de la vanille : leur variante
+    # de chasse PlanetLife n'existe pas dans le client -> behavior null
+    # -> NRE JoinDrive au chargement du playfield (vecu AlienBug03).
+    is_hunt = scan_is_hunting_inconnu(root)
+    if is_hunt:
+        issues.append(LaunchIssue(
+            check="hygiene", path=is_hunt[0][1], line=is_hunt[0][2],
+            severity="warning",
+            message=f"{len(is_hunt)} IsHunting sur une espece sans variante de chasse dans le client ({is_hunt[0][0]}, {', '.join(x[0] for x in is_hunt[:3])}{' ...' if len(is_hunt) > 3 else ''}) : behavior null, NRE JoinDrive au chargement",
+            fix="retirer IsHunting de ces especes (leurs arbres de chasse PlanetLife n'existent pas dans le client ; les especes vanille de chasse, Raptor/Otyugh/Talon*, les ont)"))
+
+    # Troupes de debarquement : capteur BA-only -> le defenseur est ignore.
+    base_attack = scan_base_attack_vision(root)
+    if base_attack:
+        issues.append(LaunchIssue(
+            check="hygiene", path=base_attack[0][0], line=base_attack[0][1],
+            severity="warning",
+            message=f"{len(base_attack)} troupe(s) de debarquement sans vision "
+                    f"du joueur ({', '.join(a[2] for a in base_attack[:3])}"
+                    f"{' ...' if len(base_attack) > 3 else ''}) : le defenseur "
+                    f"est ignore, meme apres un tir",
+            fix="core/config_hygiene.py : mettre VisibleTypes avec Player+BA "
+                "et TargetSensor avec BA+Player"))
+
+    # Amplificateurs scenario du bug de recyclage des cibles IA (08/12) :
+    # cible partagee entre allis, transports d'attaque bon marche.
+    stab = scan_base_attack_stability(root)
+    if stab:
+        issues.append(LaunchIssue(
+            check="hygiene", path=stab[0][0], line=stab[0][1],
+            severity="warning",
+            message=f"{len(stab)} amplificateur(s) du crash IA en attaque "
+                    f"({', '.join(a[2] for a in stab[:3])}"
+                    f"{' ...' if len(stab) > 3 else ''}) : « ArgumentNullException "
+                    f"... key » en boucle en jeu",
+            fix="core/config_hygiene.py : FriendAlertRadius/Probability a 0, "
+                "transport d'attaque a 16 points (vanille)"))
+
     # `BlueprintFileNames` d'un groupe de POI : un .epb absent, ou dont
     # l'en-tete n'a pas de nom interne, est ignore par le moteur
     # (« Blueprint with filename ... not found »).
@@ -1790,7 +1831,8 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
     # NullReferenceException dans DeployPciture) sans nommer le fichier. ---
     from core.config_hygiene import (BASE_CONFIG, scan_container_slots,
                                      scan_ecf_braces, scan_ecf_openline,
-                                     scan_ecf_types, scan_poi_near_range,
+                                     scan_ecf_types, scan_loot_references,
+                                     scan_poi_near_range,
                                      scan_spawnzone_schema)
     from core.config_hygiene import scan_pda_sequences
     for fichier, ligne, cle in scan_pda_sequences(root):
@@ -1938,6 +1980,10 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                     f"les index 0..19, ces lignes ne sont jamais lues (contenu "
                     f"mort — vecu 12/11)",
             fix="reecrire le surplus en LootGroup + Group_ d'un index libre"))
+    for sev, chemin, message, correctif in scan_loot_references(root):
+        issues.append(LaunchIssue(
+            check="hygiene", path=chemin, line=0, severity=sev,
+            message=message, fix=correctif))
     return issues
 
 
@@ -2248,7 +2294,8 @@ def run_launch_checks(scenario_root: Path, vanilla_content: str = "") -> list[La
                                  prefab_groups | prefab_names
                                  | _index_setups(playfields_root),
                                  playfields_root.name))
-    issues.extend(_check_vessel_prefabs(playfields_root, prefab_names,
+    issues.extend(_check_vessel_prefabs(playfields_root,
+                                        prefab_names | prefab_groups,
                                         playfields_root.name))
 
     # --- mapping de blocs embarque des .epb vs config du scenario («

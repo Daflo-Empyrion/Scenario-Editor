@@ -293,10 +293,12 @@ def test_baiconfig_completes_existing_pools(scenario):
     assert pass_baiconfig(scenario, apply=True)["edits"] == 0
 
 
-def test_perception_pass_adds_group_alert_fear_and_hide(scenario):
-    """Leves moteur 03/12 : FriendAlertRadius/Probability (defaut 0 = aucune
-    propagation), FearSensor absent des proies, HideSensor des embusques,
-    et rythme d'attaque par les Hints."""
+def test_perception_pass_adds_fear_and_hide_never_group_alert(scenario):
+    """Leves moteur 03/12 : FearSensor absent des proies, HideSensor des
+    embusques, et rythme d'attaque par les Hints. L'alerte partagee
+    (`FriendAlertRadius/Probability`) n'est plus ecrite depuis le 08/12 :
+    une cible partagee entre allies declenche le bug de recyclage des cibles
+    IA du client (docs/limites_moteur.md)."""
     from core.ai_realism import pass_perception
     path = scenario / "Content" / "Configuration" / "EClassConfig.ecf"
     path.write_text(path.read_text(encoding="utf-8")
@@ -307,8 +309,8 @@ def test_perception_pass_adds_group_alert_fear_and_hide(scenario):
     rep = pass_perception(scenario, apply=True)
     assert rep["edits"] > 0
     txt = path.read_text(encoding="utf-8")
-    # PredatorBAITemplate = sentinelle : alerte partagee + rythme
-    assert "FriendAlertRadius: 25" in txt
+    # PredatorBAITemplate = sentinelle : rythme seul, jamais d'alerte partagee
+    assert "FriendAlert" not in txt
     assert "AttackWaitAfterAttack: 2" in txt
     # Crawler = embuscade : HideSensor + tempo long
     crawler = txt[txt.find("{ Entity Name: Crawler"):]

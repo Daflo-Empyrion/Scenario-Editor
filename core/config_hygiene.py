@@ -269,6 +269,217 @@ def scan_container_slots(scenario: Path) -> list:
     return out
 
 
+_LOOT_INTERNAL = {91, 93}          # tables internes Eleon (Progenitor)
+_LOOT_EMPTY_OK = {1, 3, 13, 23, 25, 37, 47, 106}   # vides volontaires
+_LOOT_JACKPOT = {36, 49}           # 1 seul tirage voulu (event, ultra rare)
+
+
+def scan_loot_references(scenario: Path) -> list:
+    """[(severite, chemin, message, correctif)] des references de butin.
+
+    - `LootListOnDeath` doit pointer un conteneur existant ;
+    - chaque `Group_x` doit exister dans LootGroups.ecf ;
+    - chaque `Name_x` doit exister dans ItemsConfig/BlocksConfig ;
+    - un conteneur partage par >= 10 classes avec moins de 8 entrees et un
+      `Count` <= 2 donne un butin repetitif (warning, vecu 12/11 : 57 civils
+      tiraient 1 entree parmi 3).
+    """
+    conf = Path(scenario) / "Content" / "Configuration"
+    cont = conf / "Containers.ecf"
+    if not cont.is_file():
+        return []
+    out = []
+
+    universe = set()
+    has_universe = False
+    for nom in ("ItemsConfig.ecf", "BlocksConfig.ecf"):
+        p = conf / nom
+        if not p.is_file():
+            continue
+        has_universe = True
+        for ln in read_text_raw(p)[0].splitlines():
+            s = ln.split("#", 1)[0]
+            m = re.match(r"\{\s*\+?(?:Item|Block) (?:Id:\s*\d+,\s*)?Name:\s*([^,\s]+)", s)
+            if m:
+                universe.add(m.group(1))
+
+    groups = set()
+    p = conf / "LootGroups.ecf"
+    has_groups = p.is_file()
+    if has_groups:
+        for ln in read_text_raw(p)[0].splitlines():
+            s = ln.split("#", 1)[0]
+            m = re.match(r"\s*\{\s*\+?LootGroup Name:\s*([^\s,]+)", s)
+            if m:
+                groups.add(m.group(1))
+
+    containers = {}
+    cur = None
+    for ln in read_text_raw(cont)[0].splitlines():
+        s = ln.split("#", 1)[0].strip()
+        m = re.match(r"\{\s*\+?Container Id:\s*(\d+)", s)
+        if m:
+            cur = {"count": 1, "entries": []}
+            containers[int(m.group(1))] = cur
+            continue
+        if cur is None:
+            continue
+        m = re.match(r"Count:\s*\"?(\d+)", s)
+        if m:
+            cur["count"] = int(m.group(1))
+            continue
+        m = re.match(r"(Name|Group)_(\d+):\s*([^,\s]+)", s)
+        if m:
+            cur["entries"].append((m.group(1), int(m.group(2)), m.group(3)))
+
+    missing_groups, missing_items = {}, {}
+    for cid, c in containers.items():
+        for typ, _idx, ref in c["entries"]:
+            if typ == "Group" and has_groups and ref not in groups:
+                missing_groups.setdefault(ref, []).append(cid)
+            elif typ == "Name" and has_universe and ref not in universe:
+                missing_items.setdefault(ref, []).append(cid)
+    for ref, ids in missing_groups.items():
+        out.append(("error", "Content/Configuration/Containers.ecf",
+                    f"LootGroup '{ref}' inexistant, reference par le(s) "
+                    f"conteneur(s) {', '.join(map(str, sorted(set(ids))[:6]))} : "
+                    f"le groupe est ignore silencieusement",
+                    "core/config_hygiene.py : creer le LootGroup ou corriger "
+                    "le Group_x"))
+    for ref, ids in missing_items.items():
+        out.append(("error", "Content/Configuration/Containers.ecf",
+                    f"item '{ref}' inexistant, reference par le(s) conteneur(s) "
+                    f"{', '.join(map(str, sorted(set(ids))[:6]))} : l'entree "
+                    f"est ignoree silencieusement",
+                    "core/config_hygiene.py : corriger Name_x (ItemsConfig/"
+                    "BlocksConfig)"))
+
+    ecl = conf / "EClassConfig.ecf"
+    loot_refs = {}
+    if ecl.is_file():
+        own = {}
+        for nom, _debut, bloc in _entity_blocks(read_text_raw(ecl)[0].splitlines()):
+            texte = "\n".join(bloc)
+            m = re.search(r"LootListOnDeath:\s*(\d+)", texte)
+            r = re.search(r",\s*Ref:\s*([A-Za-z0-9_]+)", bloc[0])
+            own[nom] = (int(m.group(1)) if m else None,
+                        r.group(1) if r else None)
+        memo = {}
+
+        def _resolve(nom, vus=()):
+            if nom in memo:
+                return memo[nom]
+            if nom in vus or nom not in own:
+                return None
+            loot, ref = own[nom]
+            if loot is None and ref:
+                loot = _resolve(ref, vus + (nom,))
+            memo[nom] = loot
+            return loot
+
+        for nom in own:
+            ref = _resolve(nom)
+            if ref is not None:
+                loot_refs[ref] = loot_refs.get(ref, 0) + 1
+
+    for ref, n in sorted(loot_refs.items()):
+        if ref not in containers:
+            out.append(("error", "Content/Configuration/EClassConfig.ecf",
+                        f"{n} classe(s) pointent LootListOnDeath: {ref}, "
+                        f"conteneur absent de Containers.ecf : aucun butin",
+                        "core/config_hygiene.py : corriger l'ID ou creer le "
+                        "conteneur"))
+
+    blocks = conf / "BlocksConfig.ecf"
+    block_refs = {}
+    if blocks.is_file():
+        own = {}
+        cur, cur_lines, depth = None, [], 0
+
+        def _block_fields(lines):
+            texte = "\n".join(lines)
+            lm = re.search(r"LootList:\s*(\d+)", texte)
+            rm = re.search(r",\s*Ref:\s*([A-Za-z0-9_]+)", lines[0])
+            return (int(lm.group(1)) if lm else None,
+                    rm.group(1) if rm else None)
+
+        for ln in read_text_raw(blocks)[0].splitlines():
+            s = ln.split("#", 1)[0]
+            if cur is None:
+                m = re.match(r"\{\s*\+?Block (?:Id:\s*\d+,\s*)?Name:\s*([^\s,]+)", s)
+                if m:
+                    cur, cur_lines = m.group(1), [s]
+                    depth = s.count("{") - s.count("}")
+                    if depth <= 0:
+                        own[cur] = _block_fields(cur_lines)
+                        cur = None
+                continue
+            cur_lines.append(s)
+            depth += s.count("{") - s.count("}")
+            if depth <= 0:
+                own[cur] = _block_fields(cur_lines)
+                cur = None
+
+        memo = {}
+
+        def _resolve_block(nom, vus=()):
+            if nom in memo:
+                return memo[nom]
+            if nom in vus or nom not in own:
+                return None
+            loot, ref = own[nom]
+            if loot is None and ref:
+                loot = _resolve_block(ref, vus + (nom,))
+            memo[nom] = loot
+            return loot
+
+        for nom in own:
+            ref = _resolve_block(nom)
+            if ref is not None:
+                block_refs.setdefault(ref, []).append(nom)
+
+    for ref, names in sorted(block_refs.items()):
+        if ref in _LOOT_INTERNAL:
+            continue
+        c = containers.get(ref)
+        vue = ", ".join(names[:4]) + (" ..." if len(names) > 4 else "")
+        if c is None:
+            out.append(("error", "Content/Configuration/BlocksConfig.ecf",
+                        f"{len(names)} bloc(s) conteneur(s) ({vue}) pointent "
+                        f"LootList: {ref}, conteneur absent de Containers.ecf : "
+                        f"aucun butin",
+                        "core/config_hygiene.py : corriger le LootList ou creer "
+                        "le conteneur"))
+            continue
+        entries = c["entries"]
+        vide = not entries or all(t == "Group" and n == "empty"
+                                  for t, _i, n in entries)
+        if vide and ref not in _LOOT_EMPTY_OK:
+            out.append(("warning", "Content/Configuration/Containers.ecf",
+                        f"LootList {ref} ({vue}) est vide : les conteneurs de "
+                        f"POI spawn sans butin",
+                        "ajouter des Name_/Group_ ou declarer le conteneur "
+                        "comme vide volontaire"))
+        elif (not vide and c["count"] <= 1 and len(entries) < 8
+              and ref not in _LOOT_EMPTY_OK and ref not in _LOOT_JACKPOT):
+            out.append(("warning", "Content/Configuration/Containers.ecf",
+                        f"LootList {ref} ({vue}) : Count 1 pour "
+                        f"{len(entries)} entree(s), butin pauvre et repetitif",
+                        "monter Count a 2 et ajouter des Group_x (outil "
+                        "loot_prefabs_frontier.py)"))
+
+    for cid, c in containers.items():
+        n = loot_refs.get(cid, 0)
+        if n >= 10 and len(c["entries"]) < 8 and c["count"] <= 2:
+            out.append(("warning", "Content/Configuration/Containers.ecf",
+                        f"conteneur {cid} partage par {n} classes avec "
+                        f"{len(c['entries'])} entree(s) et Count {c['count']} : "
+                        f"butin repetitif (meme tirage a chaque kill)",
+                        "ajouter des Group_x dans les index libres (< 20) et "
+                        "monter Count (outil loot_frontier.py)"))
+    return out
+
+
 # proprietes qui n'existent QUE dans SpawnZoneData (pas dans SpawnRateZoneData)
 SPAWNZONE_ONLY = ("BiomesExcluded", "SpawnOnlyIfPoiIsAlien", "Entities")
 
@@ -621,7 +832,10 @@ _SELF_RE = re.compile(r"\b([A-Za-z_]\w*)\s*=\s*\1\b")
 # (appel nu, statement) finit au niveau classe -> CS1520/CS0501
 _FUNC_DECL_OK = ('void ', 'bool ', 'int ', 'float ', 'double ', 'string ',
                  'static ', 'Dictionary<', 'List<', 'string[] ', 'int[] ',
-                 '//')
+                 # retours interface de l'API mod (Frontier_TransVaisseau
+                 # rendait IStructure : faux positif bare_call, vecu 09/12)
+                 'IStructure ', 'IEntity ', 'IContainer ', 'ILcd ',
+                 'IPlayer ', '//')
 _DICT_KEY_RE = re.compile(r"\{\s*(\d+)\s*,")
 
 
@@ -2662,6 +2876,206 @@ def _engine_behaviors() -> set:
                         re.findall(rb"Behaviors/[A-Za-z0-9_/]+", mm)}
         _ENGINE_BEHAVIORS = noms
     return _ENGINE_BEHAVIORS
+
+
+_BASE_ATTACK_ENTITIES = ("ZiraxMinigunBaseAttack", "ZiraxShotgunBaseAttack")
+
+
+def scan_is_hunting_inconnu(scenario: Path,
+                            vanille: set | None = None) -> list:
+    """[(genre, fichier, ligne, detail)] des IsHunting > 0 sur une espece
+    qui n'a pas IsHunting > 0 dans la VANILLE.
+
+    Vecu 09/12 : IsHunting: 100 ajoute sur 6 especes RE2 (Spinosaurus,
+    WoodWalker, MegalonopsBrown, AlienBug02, AlienBug03, TotalHorror)
+    dont la variante de chasse PlanetLife n'existe pas dans le client
+    (aucun chemin Behaviors/PlanetLife dans resources.assets) : behavior
+    null -> NRE JoinDrive a l'entree du playfield des qu'un PNJ de
+    l'espece spawn (AlienBug03 dans Contact Point Alpha).
+    `vanille` permet d'injecter le corpus en test."""
+    racine = Path(scenario)
+    eclass = racine / 'Content' / 'Configuration' / 'EClassConfig.ecf'
+    if not eclass.is_file():
+        return []
+    if vanille is None:
+        van_file = Path(BASE_CONFIG) / 'EClassConfig.ecf'
+        vanille = set()
+        if van_file.is_file():
+            for nom, _debut, bloc in _entity_blocks(
+                    read_text_raw(van_file)[0].splitlines()):
+                for ln in bloc:
+                    if re.match(r'\s*IsHunting:\s*[1-9]', ln):
+                        vanille.add(nom)
+                        break
+    out = []
+    for nom, debut, bloc in _entity_blocks(
+            read_text_raw(eclass)[0].splitlines()):
+        if nom in vanille:
+            continue
+        for k, ln in enumerate(bloc):
+            if re.match(r'\s*IsHunting:\s*[1-9]', ln):
+                out.append(('is_hunting_inconnu',
+                            str(eclass.relative_to(racine)), debut + k,
+                            f'{nom}: IsHunting sur une espece sans '
+                            'variante de chasse PlanetLife dans le '
+                            'client (behavior null, NRE JoinDrive au '
+                            'chargement)'))
+                break
+    return out
+
+
+def scan_is_hunting_inconnu(scenario: Path,
+                            vanille: set | None = None) -> list:
+    """[(genre, fichier, ligne, detail)] des IsHunting > 0 sur une espece
+    qui n'a pas IsHunting > 0 dans la VANILLE.
+
+    Vecu 09/12 : IsHunting: 100 ajoute sur 6 especes RE2 (Spinosaurus,
+    WoodWalker, MegalonopsBrown, AlienBug02, AlienBug03, TotalHorror)
+    dont la variante de chasse PlanetLife n'existe pas dans le client
+    (aucun chemin Behaviors/PlanetLife dans resources.assets) : behavior
+    null -> NRE JoinDrive a l'entree du playfield des qu'un PNJ de
+    l'espece spawn (AlienBug03 dans Contact Point Alpha).
+    `vanille` permet d'injecter le corpus en test."""
+    racine = Path(scenario)
+    eclass = racine / 'Content' / 'Configuration' / 'EClassConfig.ecf'
+    if not eclass.is_file():
+        return []
+    if vanille is None:
+        van_file = Path(BASE_CONFIG) / 'EClassConfig.ecf'
+        vanille = set()
+        if van_file.is_file():
+            for nom, _debut, bloc in _entity_blocks(
+                    read_text_raw(van_file)[0].splitlines()):
+                for ln in bloc:
+                    if re.match(r'\s*IsHunting:\s*[1-9]', ln):
+                        vanille.add(nom)
+                        break
+    out = []
+    for nom, debut, bloc in _entity_blocks(
+            read_text_raw(eclass)[0].splitlines()):
+        if nom in vanille:
+            continue
+        for k, ln in enumerate(bloc):
+            if re.match(r'\s*IsHunting:\s*[1-9]', ln):
+                out.append(('is_hunting_inconnu',
+                            str(eclass.relative_to(racine)), debut + k,
+                            f'{nom}: IsHunting sur une espece sans '
+                            'variante de chasse PlanetLife dans le '
+                            'client (behavior null, NRE JoinDrive au '
+                            'chargement)'))
+                break
+    return out
+
+
+def scan_base_attack_vision(scenario: Path) -> list:
+    """[(fichier, ligne, detail)] des troupes de debarquement qui ne voient
+    pas le joueur.
+
+    Les deux classes de soldats laches par un transport de base attaquent
+    les structures : leur `VisionSensor` vanilla ne contient que
+    `VisibleSubTypes: "BA"`. Elles ignorent donc le defenseur (et ne
+    reagissent pas a ses tirs). Le correctif est un `VisibleTypes` avec
+    `Player` + `BA` et un `TargetSensor` avec `BA` + `Player`.
+    """
+    root = Path(scenario)
+    eclass = root / "Content" / "Configuration" / "EClassConfig.ecf"
+    if not eclass.is_file():
+        return []
+    lignes = read_text_raw(eclass)[0].splitlines()
+    out = []
+    for nom, debut, bloc in _entity_blocks(lignes):
+        if nom not in _BASE_ATTACK_ENTITIES:
+            continue
+        texte = "\n".join(bloc)
+        vis = re.search(r'VisibleTypes:\s*"([^"]*)"', texte)
+        cible = re.search(r'AttackableTypes:\s*"([^"]*)"', texte)
+        types = {t.strip() for t in vis.group(1).split(",")} if vis else set()
+        cibles = {t.strip() for t in cible.group(1).split(",")} if cible else set()
+        manques = []
+        if vis is None:
+            if "VisibleSubTypes" in texte:
+                manques.append("Player absent de VisibleTypes (capteur BA-only)")
+            else:
+                manques.append("VisionSensor/VisibleTypes absent")
+        else:
+            if "Player" not in types:
+                manques.append("Player absent de VisibleTypes")
+            if "BA" not in types:
+                manques.append("BA absent de VisibleTypes")
+        if cible is None:
+            manques.append("TargetSensor absent (BA/Player non cibles)")
+        else:
+            if "Player" not in cibles:
+                manques.append("Player absent d'AttackableTypes")
+            if "BA" not in cibles:
+                manques.append("BA absent d'AttackableTypes")
+        if manques:
+            line = debut
+            for k, ln in enumerate(bloc):
+                if "VisionSensor" in ln or "VisibleSubTypes" in ln:
+                    line = debut + k
+                    break
+            out.append((str(eclass.relative_to(root)), line,
+                        f"{nom}: {', '.join(manques)}"))
+    return out
+
+
+# Transports d'attaque a 1 point dans la VANILLE (Zirax) : hors controle.
+_VANILLA_CHEAP_TRANSPORTS = ("TroopTransport", "TroopTransportSmall")
+_FRIEND_ALERT_RE = re.compile(r"\s*FriendAlert(?:Radius|Probability):\s*([\d.]+)")
+
+
+def scan_base_attack_stability(scenario: Path) -> list:
+    """[(fichier, ligne, detail)] des deux amplificateurs scenario du bug de
+    recyclage des cibles IA (client 1.20.1, vecu 08/12 : « ArgumentNullException
+    ... Parameter name: key » en boucle pendant une attaque de base,
+    docs/limites_moteur.md).
+
+    Une cible partagee entre allis part DEUX fois dans la file de retrait du
+    capteur quand elle est aussi a plus de 1,2 x la portee de detection ; son
+    jeton, rendu deux fois au pool, finit dans deux capteurs et le minuteur
+    IA plante sur le jeton vide. Le partage configurable est
+    `FriendAlertRadius/Probability` (defaut moteur 0, absent de la vanille).
+    L'autre levier est le nombre de transports par attaque : cout vanille
+    16 points (petit) et 24 (grand) — a 4 points, un prix 30 achetait 7
+    transports et 35 soldats.
+    """
+    root = Path(scenario)
+    conf = root / "Content" / "Configuration"
+    out = []
+    eclass = conf / "EClassConfig.ecf"
+    if eclass.is_file():
+        lignes = read_text_raw(eclass)[0].splitlines()
+        for nom, debut, bloc in _entity_blocks(lignes):
+            for k, ln in enumerate(bloc):
+                m = _FRIEND_ALERT_RE.match(ln)
+                if m and float(m.group(1)) > 0:
+                    out.append((str(eclass.relative_to(root)), debut + k,
+                                f"{nom}: FriendAlert {m.group(1)}"))
+                    break
+    fw = conf / "FactionWarfare.ecf"
+    if not fw.is_file():
+        return out
+    categorie = None
+    for i, ln in enumerate(read_text_raw(fw)[0].splitlines(), 1):
+        if ln.lstrip().startswith("#"):
+            continue
+        if re.match(r"\s*\{\s*Element Name:\s*\w+", ln):
+            categorie = ""
+        elif categorie is None:
+            continue
+        elif ln.startswith("}"):
+            categorie = None
+        elif categorie == "" and re.match(r"\s*Category:\s", ln):
+            categorie = ln.split(":", 1)[1].strip().strip('"')
+        m = re.match(r"\s*CommandPointsLvl1:\s*([\d.]+)", ln)
+        if (m and "Transport" in categorie
+                and categorie not in _VANILLA_CHEAP_TRANSPORTS
+                and float(m.group(1)) < 12):
+            out.append((str(fw.relative_to(root)), i,
+                        f"{categorie}: CommandPointsLvl1 {m.group(1)} "
+                        f"(vanille 16)"))
+    return out
 
 
 def scan_ai_config(scenario: Path, behavior_names: set | None = None) -> list:

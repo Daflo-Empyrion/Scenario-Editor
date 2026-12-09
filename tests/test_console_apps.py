@@ -184,6 +184,64 @@ def test_apps_premiere_passe(scenario):
     assert 'void Frontier_Oublier()' in dlg
 
 
+def test_transfert_rapide_trs(scenario):
+    """Menu TRANSFERT RAPIDE TR_* : liste numerotee sur ECRAN_TRANSFERT,
+    transfert numero>numero de tous les TR_* source vers tous les TR_* de
+    la destination. Vecu 09/12 : l'Execute d'entree d'etat ne se
+    declenche PAS a la navigation (liste perimee a l'ouverture) -> le
+    clic sur l'option du menu Outils RAFRAICHIT (OptionExecute garanti)
+    et mene a un MENU sans Input ; la saisie est un noeud separe.
+    Vecu 08/12 : GetStructure rend null sur un vaisseau AMARRE
+    (« Structure non chargee ») -> candidats par REFERENCE IStructure ;
+    `lot == null` sur la struct ItemStack = CS0019."""
+    regen_apps(scenario)
+    dlg = _read(scenario, 'Content/Configuration/Dialogues.ecf')
+    i = dlg.find('{ +Dialogue Name: Frontier_AppAtelier_TrsRap\n')
+    assert i >= 0
+    noeud = dlg[i:dlg.find('\n{ +Dialogue Name:', i)]
+    # MENU, pas de saisie imposee a l'ouverture (le Input vit dans le
+    # noeud Saisie) ; il mene a la saisie et se rafraichit lui-meme
+    assert 'Input:' not in noeud
+    assert 'OptionNext_1: Frontier_AppAtelier_TrsRapSaisie' in noeud
+    assert 'OptionExecute_2: "Frontier_TrsRapRejouer()"' in noeud
+    assert 'OptionExecute_3: "Frontier_TrsRapRaz()"' in noeud
+    j = dlg.find('{ +Dialogue Name: Frontier_AppAtelier_TrsRapSaisie')
+    assert j >= 0
+    saisie = dlg[j:dlg.find('\n{ +Dialogue Name:', j)]
+    # le tiret est l'exemple affiche (1 seule touche) ; 1>3 reste accepte
+    assert 'VALIDER un transfert (1-3)' in noeud
+    assert 'Input: "SOURCE-DESTINATION (ex. 1-3) :"' in saisie
+    assert '1>3 marche aussi' in saisie
+    assert "Frontier_LogTools('TR: format 1-3 attendu')" in noeud
+    assert 'Tapez SOURCE-DESTINATION (ex. 1-3) puis VALIDER' in noeud
+    # la derniere entree survit au redemarrage (demande Daflo 09/12) :
+    # variable dbplayer_string (relue a l'ouverture de la console) +
+    # SetGlobalVar a chaque entree validee ; REFAIRE la rejoue
+    assert dlg.count(
+        'Variable_3: "Frontier_TrsDer", param1: dbplayer_string') == 1
+    assert "SetGlobalVar('Frontier_TrsDer', v)" in noeud
+    assert 'Frontier_TrsRapRejouer' in noeud
+    assert 'Dernier : ' in noeud
+    # VALIDER transfere puis REVIENT au menu (liste re-ecrite par
+    # Frontier_TrsRapLister en fin de transfert)
+    assert 'OptionExecute_1: "Frontier_TrsRapTransferer()"' in saisie
+    assert 'OptionNext_1: Frontier_AppAtelier_TrsRap' in saisie
+    # le clic sur l'option du menu Outils RAFRAICHIT la liste AVANT
+    # l'ouverture (l'Execute d'entree d'etat ne se declenche pas a la
+    # navigation)
+    assert 'OptionExecute_6: "Frontier_TrsRapLister()"' in dlg
+    assert 'OptionNext_6: Frontier_AppAtelier_TrsRap' in dlg
+    tout = noeud + saisie
+    # candidats par REFERENCE (jamais GetStructure : null sur amarre)
+    assert 'GetStructure(' not in tout
+    assert 'static List<IStructure> Frontier_TrsSts' in tout
+    # struct ItemStack : jamais d'egalite a null (CS0019)
+    assert 'lot == null' not in tout and 'lot.count <= 0' in tout
+    # le rollback retire le trop-percu de la destination (v3 deposait,
+    # donc dupliquait)
+    assert 'Frontier_Retirer(dc, lot.id, mv - out2)' in tout
+
+
 def test_noms_a_point_et_commentaires(scenario):
     """Vecu 17/11 : un `Name: (\\w+)` casse les noms a point
     (5.8mmBullet -> "5", donc munition non classee) et laisse passer les
@@ -345,10 +403,14 @@ def test_classe_functions_compile_membres_uniques(scenario):
     # toute fonction APPELEE est declaree (CS0103 = arbre mort). Vecu 17/11
     # soir : Frontier_Trouver (recherche inverse nom -> id de l'APPRO)
     # avait disparu dans la reecriture, tout l'atelier etait mort.
+    # Le hub appelle aussi des fonctions declarees dans d'autres etats du
+    # MEME arbre (classe fusionnee par le moteur : RAFRAICHIR TOUS appelle
+    # TrsRapLister/StatsAfficher/RadarAfficher) -> declarees lues dans
+    # tout l'ECF.
     appelees = set(re.findall(r'\b(Frontier_\w+)\s*\(', hub))
     declarees = set(re.findall(
-        r'(?:void|bool|int|string|Dictionary<[^>]+>)\s+(Frontier_\w+)\s*\(',
-        hub))
+        r'(?:void|bool|int|string|IStructure|Dictionary<[^>]+>|'
+        r'List<[^>]+>)\s+(Frontier_\w+)\s*\(', dlg))
     assert not appelees - declarees, f'appelees non declarees : {appelees - declarees}'
     assert 'bool Frontier_Trouver(string nom, out int id, out int code)' in dlg
     # UNE seule variable de memoire, declaree dans UN SEUL etat de l'arbre :
@@ -368,6 +430,7 @@ using Eleon.Modding;
 namespace UnityEngine {
   public struct Vector3 {
     public float x; public float y; public float z;
+    public static Vector3 zero = new Vector3(0f, 0f, 0f);
     public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
     public static float Distance(Vector3 a, Vector3 b) { return 0f; } }
   public struct Color {
@@ -378,10 +441,10 @@ namespace UnityEngine {
     public static void LogWarningFormat(string s, params object[] a) { } } }
 
 namespace Eleon.Modding {
-  public class ItemStack {
+  public struct ItemStack {
     public byte slotIdx; public int id; public int count;
     public int ammo; public int decay;
-    public ItemStack(int id, int count) { this.id = id; this.count = count; } }
+    public ItemStack(int id, int count) { this.id = id; this.count = count; this.slotIdx = 0; this.ammo = 0; this.decay = 0; } }
   public interface IDevice { }
   public interface IContainer : IDevice {
     List<ItemStack> GetContent();
@@ -889,9 +952,18 @@ def test_outils_rapides_console_et_aide(scenario):
                  'Frontier_RadarStop', 'Frontier_Lumieres',
                  'Frontier_Power', 'Frontier_EcrireEcran'):
         assert fonc in dlg, fonc
-    # transfert : format SOURCE>DEST et structure distante #ID:DEST
-    assert "txt.IndexOf('>')" in dlg and "StartsWith('#')" in dlg
-    assert 'GetStructure(id)' in dlg
+    # transfert : SOURCE>DEST local, destination distante @VAISSEAU:DEST
+    # (vecu 09/12 : #ID:DET confus — l'ID est invisible en jeu, le menu P
+    # montre les NOMS, et API_GetStructure ne resout pas un amarre)
+    assert "txt.IndexOf('>')" in dlg and "StartsWith('@')" in dlg
+    assert 'Frontier_TransVaisseau' in dlg
+    assert 'OrdinalIgnoreCase' in dlg
+    assert 'GetStructure(' not in dlg
+    # REFAIRE le dernier transfert, conserve avec la partie (09/12)
+    assert dlg.count(
+        'Variable_4: "Frontier_TransDer", param1: dbplayer_string') == 1
+    assert "SetGlobalVar('Frontier_TransDer', txt)" in dlg
+    assert 'OptionExecute_2: "Frontier_TransRejouer()"' in dlg
     # ecrans dedies
     for ecran in ('ECRAN_STATS', 'ECRAN_RADAR', 'ECRAN_LOG'):
         assert ecran in dlg, ecran
@@ -900,12 +972,46 @@ def test_outils_rapides_console_et_aide(scenario):
     assert 'DeviceTypeName.Light' in dlg and 'SetBlinkData' in dlg
     assert "StartsWith('POWER_')" in dlg
     assert "n != 'TRASH' && !n.StartsWith('TRASH_')" in dlg
+    # radar PAGINE sur tous les ECRAN_RADAR* poses (demande Daflo 09/12 :
+    # ses 4 ecrans affichaient tous la meme liste) : ecran i = slice i,
+    # cap 80 entites, en-tete [i/n], ecrans en trop = '-'
+    assert 'if (l.Count >= 80) { break; }' in dlg
+    assert "s = s + ' [' + (i + 1) + '/' + nb + ']';" in dlg
+    assert 'GetDevice<ILcd>(ecr[i])' in dlg
+    assert "nm == 'ECRAN_RADAR' || nm.StartsWith('ECRAN_RADAR_')" in dlg
+    # RAFRAICHIR TOUS + AUTO ecrans (demande Daflo 09/12 ; capteur
+    # volumetrique non expose par l'API mod -> AUTO = substitut, pattern
+    # radar auto : static + chaine CallLater hors dialogue)
+    assert 'void Frontier_ToutRafraichir()' in dlg
+    assert 'OptionExecute_1: "Frontier_ToutRafraichir()"' in dlg
+    assert 'void Frontier_AutoEcransTick()' in dlg
+    assert 'CallLater(10.0f, Frontier_AutoEcransTick)' in dlg
+    assert 'OptionExecute_11: "Frontier_AutoEcrans()"' in dlg
+    assert 'OptionExecute_12: "Frontier_AutoStopEcrans()"' in dlg
+    assert 'OptionNext_13: End' in dlg
+    # un reservoir absent rend null (NRE vecu 09/12 dans les stats
+    # appelees par RAFRAICHIR TOUS/AUTO : vaisseau amarre sans reservoir)
+    # -> tout acces passe par le lecteur garde Frontier_TxtTank
+    assert 'string Frontier_TxtTank(IStructureTank t)' in dlg
+    assert 'Frontier_TxtTank(st.FuelTank)' in dlg
+    assert 'Frontier_TxtTank(d.FuelTank)' in dlg
+    assert '.FuelTank.Content' not in dlg
+    assert '.OxygenTank.Content' not in dlg
+    assert '.PentaxidTank.Content' not in dlg
+    # le tick AUTO ne relance PAS le defilement du tri (chaine deja
+    # auto-entretuee : un rappel par tick empilerait les chaines)
+    tick = dlg[dlg.find('void Frontier_AutoEcransTick()'):
+               dlg.find('void Frontier_AutoStopEcrans()')]
+    assert 'AfficherSonde' not in tick
     # aide
     html = (scenario / 'SharedData' / 'Console_Aide.html').read_text(
         encoding='utf-8')
     assert 'id="outils"' in html
-    for s in ('Transfert de container', 'SOURCE&gt;#ID:DEST',
+    for s in ('Transfert de container', 'SOURCE&gt;@VAISSEAU:DEST',
+              'Noms identiques sur deux structures', 'TR_1&gt;@MonCV:TR_1',
               'Stats du vaisseau', 'Radar', 'AUTO (10 s)',
+              'Tous les écrans en une fois', 'RAFRAÎCHIR TOUS',
+              'AUTO écrans (10 s)', 'capteur volumétrique',
               'Ambiance : lumières et devices', 'Vidage TRASH',
               'ECRAN_STATS', 'ECRAN_RADAR', 'ECRAN_LOG', 'POWER_',
               'TRASH'):

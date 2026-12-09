@@ -22,6 +22,9 @@ et construction du dialogue."""
 import os
 from pathlib import Path
 
+from core.config_hygiene import (scan_base_attack_stability,
+                                 scan_base_attack_vision,
+                                 scan_loot_references)
 from core.launch_check import run_launch_checks
 
 # format reel : sequence INDENTEE sous SolarSystems (yamllite exige
@@ -1649,6 +1652,12 @@ def test_dialogue_functions_bare_call_et_dup_key(tmp_path):
         '  Functions: "void F() {<nl>  OpenHtmlWindow(\'a\', \'b\', '
         '1f, 1f, 1f, 1f);<nl>}"\n'
         '  Execute: "F();"\n'
+        '}\n'
+        '{ +Dialogue Name: RetourInterface\n'
+        # vecu 09/12 : un retour IStructure etait un faux positif
+        # bare_call (le type n'etait pas dans la liste des declarations)
+        '  Functions: "IStructure ChercherVaisseau(string nom) '
+        '{<nl>  return null;<nl>}"\n'
         '}\n', encoding="utf-8")
     assert scan_dialogue_functions(ok.parent.parent) == []
 
@@ -2664,6 +2673,23 @@ def test_duplicate_template_output_is_error(tmp_path):
             if "template(s) en double" in i.message] == []
 
 
+def test_is_hunting_inconnu_flaggue(tmp_path):
+    """Vecu 09/12 : IsHunting: 100 sur AlienBug03 (espece RE2 sans
+    variante de chasse PlanetLife dans le client) -> behavior null,
+    NRE JoinDrive a l'entree du playfield. Les especes vanille de
+    chasse (Raptor...) ne sont pas flaggees."""
+    from core.config_hygiene import scan_is_hunting_inconnu
+
+    root = _build_scenario(tmp_path)
+    conf = root / "Content" / "Configuration"
+    conf.mkdir(parents=True)
+    (conf / "EClassConfig.ecf").write_text(
+        "{ Entity Name: AlienBug03\n"        + "  IsHunting: 100\n}\n"
+        + "{ Entity Name: Raptor\n"        + "  IsHunting: 100\n}\n", encoding="utf-8")
+    issues = scan_is_hunting_inconnu(root, vanille={"Raptor"})
+    assert len(issues) == 1 and "AlienBug03" in issues[0][3]
+
+
 def test_ai_config_keys_validated(tmp_path):
     """Vecu 03/12 (releve moteur) : un `AITask` inconnu leve « AI class not
     found! », un trou coupe les taches suivantes, `AttackableTypes` n'accepte
@@ -3048,3 +3074,252 @@ def test_decon_cycle_detecte(tmp_path):
         "  { Child Inputs\n    Buche: 1\n  }\n}\n",
         encoding="utf-8")
     assert scan_decon_cycles(tmp_path) == []
+
+
+def test_base_attack_soldiers_must_see_player(tmp_path):
+    """Vecu 06/12 : les troupes lachees par un transport de base avaient un
+    capteur `VisibleSubTypes: "BA"` ; elles attaquaient la base mais
+    ignoraient le defenseur, meme apres un tir. Le scan doit les signaler,
+    puis se taire une fois le capteur corrige."""
+    _build_scenario(tmp_path)
+    conf = tmp_path / "Content" / "Configuration"
+    conf.mkdir(parents=True)
+    (conf / "EClassConfig.ecf").write_text(
+        "{ +Entity Name: ZiraxMinigunBaseAttack, Ref: ZiraxMinigun\n"
+        "  { Child VisionSensor\n"
+        '    VisibleSubTypes: "BA"\n'
+        "  }\n"
+        "}\n"
+        "{ +Entity Name: ZiraxShotgunBaseAttack, Ref: ZiraxShotgun\n"
+        "  { Child VisionSensor\n"
+        '    VisibleSubTypes: "BA"\n'
+        "  }\n"
+        "}\n", encoding="utf-8")
+    res = scan_base_attack_vision(tmp_path)
+    assert len(res) == 2
+    issues = [i for i in run_launch_checks(tmp_path, "")
+              if "debarquement" in i.message]
+    assert len(issues) == 1
+    assert issues[0].severity == "warning"
+    assert "ZiraxMinigunBaseAttack" in issues[0].message
+
+    fixed = (
+        "{ +Entity Name: ZiraxMinigunBaseAttack, Ref: ZiraxMinigun\n"
+        "  { Child VisionSensor\n"
+        '    VisibleTypes: "Player,HV,SV,CV,BA,PlayerBike,NPCFighter,EnemyDrone"\n'
+        "  }\n"
+        "  { Child TargetSensor\n"
+        '    AttackableTypes: "Player,PlayerBike,HV,SV,CV,BA,Animal,EnemyDrone,NPCFighter"\n'
+        "  }\n"
+        "}\n"
+        "{ +Entity Name: ZiraxShotgunBaseAttack, Ref: ZiraxShotgun\n"
+        "  { Child VisionSensor\n"
+        '    VisibleTypes: "Player,HV,SV,CV,BA,PlayerBike,NPCFighter,EnemyDrone"\n'
+        "  }\n"
+        "  { Child TargetSensor\n"
+        '    AttackableTypes: "Player,PlayerBike,HV,SV,CV,BA,Animal,EnemyDrone,NPCFighter"\n'
+        "  }\n"
+        "}\n")
+    (conf / "EClassConfig.ecf").write_text(fixed, encoding="utf-8")
+    assert scan_base_attack_vision(tmp_path) == []
+    issues = [i for i in run_launch_checks(tmp_path, "")
+              if "debarquement" in i.message]
+    assert issues == []
+
+
+def test_base_attack_stability_amplifiers_are_warned(tmp_path):
+    """Vecu 08/12 : « ArgumentNullException ... key » en boucle pendant une
+    attaque de base (bug de recyclage des cibles IA). Deux amplificateurs
+    scenario : une cible partagee entre allies (`FriendAlertRadius`, defaut
+    moteur 0) et des transports d'attaque a 4 points (7 transports et 35
+    soldats a prix 30, contre 1 et 2 en vanille). Les transports Zirax a
+    1 point sont la valeur vanille : toleree."""
+    _build_scenario(tmp_path)
+    conf = tmp_path / "Content" / "Configuration"
+    conf.mkdir(parents=True)
+    (conf / "EClassConfig.ecf").write_text(
+        "{ +Entity Name: ZiraxMinigun, Ref: AlienTemplateBAI\n"
+        "  { Child AlertSensor\n"
+        "    NoiseMaxDistance: 65\n"
+        "    FriendAlertRadius: 25\n"
+        "    FriendAlertProbability: 0.7\n"
+        "  }\n"
+        "}\n", encoding="utf-8")
+    (conf / "FactionWarfare.ecf").write_text(
+        "{ Element Name: Unit\n"
+        "  Faction: Wastelanders\n"
+        "  Category: TroopTransportWastelandersSmall\n"
+        "  CommandPointsLvl1: 4\n"
+        "}\n"
+        "{ Element Name: Unit\n"
+        "  Faction: Zirax\n"
+        "  Category: TroopTransport\n"
+        "  CommandPointsLvl1: 1\n"
+        "}\n", encoding="utf-8")
+    res = scan_base_attack_stability(tmp_path)
+    assert [d for _f, _l, d in res] == [
+        "ZiraxMinigun: FriendAlert 25",
+        "TroopTransportWastelandersSmall: CommandPointsLvl1 4 (vanille 16)"]
+    issues = [i for i in run_launch_checks(tmp_path, "")
+              if "amplificateur" in i.message]
+    assert len(issues) == 1
+    assert issues[0].severity == "warning"
+    assert "FriendAlert 25" in issues[0].message
+
+    (conf / "EClassConfig.ecf").write_text(
+        "{ +Entity Name: ZiraxMinigun, Ref: AlienTemplateBAI\n"
+        "  { Child AlertSensor\n"
+        "    NoiseMaxDistance: 65\n"
+        "  }\n"
+        "}\n", encoding="utf-8")
+    (conf / "FactionWarfare.ecf").write_text(
+        "{ Element Name: Unit\n"
+        "  Category: TroopTransportWastelandersSmall\n"
+        "  CommandPointsLvl1: 16\n"
+        "}\n", encoding="utf-8")
+    assert scan_base_attack_stability(tmp_path) == []
+    assert [i for i in run_launch_checks(tmp_path, "")
+            if "amplificateur" in i.message] == []
+
+
+def test_loot_references_must_exist_and_vary(tmp_path):
+    """Vecu 12/11 : 57 classes de civils partageaient un conteneur de 3
+    entrees avec Count 1. Le scan doit refuser une reference cassee et
+    signaler un conteneur partage trop pauvre."""
+    _build_scenario(tmp_path)
+    conf = tmp_path / "Content" / "Configuration"
+    conf.mkdir(parents=True)
+    (conf / "ItemsConfig.ecf").write_text(
+        "{ +Item Id: 1, Name: SteelPlate\n}\n"
+        "{ +Item Id: 2, Name: Bandages\n}\n"
+        "{ Block Name: PosterTest\n}\n", encoding="utf-8")
+    (conf / "LootGroups.ecf").write_text(
+        "{ +LootGroup Name: Meds\n"
+        '  Count: "1"\n'
+        '  Item_0: Bandages, param1: "1,2", param2: 0.5\n'
+        "}\n", encoding="utf-8")
+    (conf / "Containers.ecf").write_text(
+        "{ +Container Id: 10\n"
+        "  Count: 3\n"
+        "  { Child Items\n"
+        '    Name_0: SteelPlate, param1: 0.5, param2: "1,2"\n'
+        "    Name_1: PosterTest, param1: 0.1, param2: 1\n"
+        "    Group_0: Meds, param1: 0.3\n"
+        "  }\n"
+        "}\n", encoding="utf-8")
+    ents = "".join(
+        "{ +Entity Name: E%d\n  LootListOnDeath: 10\n}\n" % i
+        for i in range(11))
+    (conf / "EClassConfig.ecf").write_text(ents, encoding="utf-8")
+
+    assert scan_loot_references(tmp_path) == []
+
+    # groupe et item inconnus, conteneur absent, conteneur trop pauvre
+    (conf / "Containers.ecf").write_text(
+        "{ +Container Id: 10\n"
+        "  Count: 1\n"
+        "  { Child Items\n"
+        '    Name_0: SteelPlate, param1: 1, param2: "1,2"\n'
+        "    Name_1: GhostItem, param1: 0.5, param2: 1\n"
+        "    Group_0: MissingGroup, param1: 0.3\n"
+        "  }\n"
+        "}\n", encoding="utf-8")
+    (conf / "EClassConfig.ecf").write_text(
+        ents.replace("LootListOnDeath: 10", "LootListOnDeath: 99", 1),
+        encoding="utf-8")
+    res = scan_loot_references(tmp_path)
+    text = "\n".join(m for _s, _p, m, _f in res)
+    assert any("MissingGroup" in m for m in [r[2] for r in res])
+    assert any("GhostItem" in m for m in [r[2] for r in res])
+    assert any("LootListOnDeath: 99" in m for m in [r[2] for r in res])
+    assert any(s == "warning" and "repetitif" in m for s, _p, m, _f in res)
+    issues = [i for i in run_launch_checks(tmp_path, "")
+              if "LootGroup" in i.message or "GhostItem" in i.message
+              or "repetitif" in i.message or "LootListOnDeath: 99" in i.message]
+    assert len(issues) >= 4
+
+    # un groupe COMMENTE n'existe pas pour le moteur : vecu 07/12 avec
+    # PistolAmmo, reference par 6 conteneurs -> crash au demarrage.
+    (conf / "Containers.ecf").write_text(
+        "{ +Container Id: 10\n"
+        "  Count: 3\n"
+        "  { Child Items\n"
+        '    Name_0: SteelPlate, param1: 0.5, param2: "1,2"\n'
+        "    Group_0: Meds, param1: 0.3\n"
+        "  }\n"
+        "}\n", encoding="utf-8")
+    (conf / "EClassConfig.ecf").write_text(ents, encoding="utf-8")
+    (conf / "LootGroups.ecf").write_text(
+        "# { +LootGroup Name: Meds\n"
+        '#   Count: "1"\n'
+        "# }\n", encoding="utf-8")
+    res = scan_loot_references(tmp_path)
+    assert any("'Meds'" in m for _s, _p, m, _f in res)
+    assert any(i.severity == "error" and "'Meds'" in i.message
+               for i in run_launch_checks(tmp_path, ""))
+
+
+def test_prefab_lootlist_must_exist_and_not_be_poor(tmp_path):
+    """Vecu 07/12 : les conteneurs de prefabs passent par le `LootList` du
+    bloc. Un LootList absent ne crash pas au boot dedie mais le conteneur
+    est vide ; un Count 1 ne donne qu'une pile. Le scan doit couvrir les
+    deux, sans signaler les tables internes Progenitor (91/93)."""
+    _build_scenario(tmp_path)
+    conf = tmp_path / "Content" / "Configuration"
+    conf.mkdir(parents=True)
+    (conf / "ItemsConfig.ecf").write_text(
+        "{ +Item Id: 1, Name: SteelPlate\n}\n"
+        "{ +Item Id: 2, Name: Bandages\n}\n", encoding="utf-8")
+    (conf / "LootGroups.ecf").write_text(
+        "{ +LootGroup Name: empty\n}\n"
+        "{ +LootGroup Name: Meds\n"
+        '  Count: "1"\n'
+        '  Item_0: Bandages, param1: "1,2", param2: 0.5\n'
+        "}\n", encoding="utf-8")
+    (conf / "BlocksConfig.ecf").write_text(
+        "{ +Block Id: 1, Name: ChestMissing\n  LootList: 5\n}\n"
+        "{ +Block Id: 2, Name: ChestEmpty\n  LootList: 6\n}\n"
+        "{ +Block Id: 3, Name: ChestPoor\n  LootList: 7\n}\n"
+        "{ +Block Id: 4, Name: ChestChild, Ref: ChestPoor\n}\n"
+        "{ +Block Id: 5, Name: ChestInternal\n  LootList: 91\n}\n",
+        encoding="utf-8")
+    (conf / "Containers.ecf").write_text(
+        "{ +Container Id: 6\n"
+        "  Count: 1\n"
+        "  { Child Items\n"
+        "    Group_0: empty\n"
+        "  }\n"
+        "}\n"
+        "{ +Container Id: 7\n"
+        "  Count: 1\n"
+        "  { Child Items\n"
+        '    Name_0: SteelPlate, param1: 0.5, param2: 1\n'
+        '    Name_1: Bandages, param1: 0.5, param2: 1\n'
+        "  }\n"
+        "}\n", encoding="utf-8")
+    res = scan_loot_references(tmp_path)
+    msgs = [m for _s, _p, m, _f in res]
+    assert any("LootList: 5" in m for m in msgs)
+    assert any("LootList 6" in m and "vide" in m for m in msgs)
+    assert any("LootList 7" in m and "Count 1" in m for m in msgs)
+    assert any("ChestChild" in m for m in msgs)
+    assert not any("91" in m for m in msgs)
+    issues = [i for i in run_launch_checks(tmp_path, "")
+              if "LootList" in i.message]
+    assert len(issues) >= 3
+
+
+def test_planetvessels_accepts_group_names(tmp_path):
+    """Vecu 07/12 : un groupe de vaisseaux (OPVUCHT4) peut etre pose dans
+    PlanetVessels. Le controle doit l'accepter s'il est declare, et
+    signaler un nom inconnu."""
+    from core.launch_check import _check_vessel_prefabs
+    pf = tmp_path / "Playfields" / "Pf"
+    pf.mkdir(parents=True)
+    (pf / "playfield_static.yaml").write_text(
+        "    PlanetVessels:\n"
+        "        - Name: OPVUCHT4\n", encoding="utf-8")
+    root = tmp_path / "Playfields"
+    assert _check_vessel_prefabs(root, {"opvucht4"}, "Playfields") == []
+    issues = _check_vessel_prefabs(root, set(), "Playfields")
+    assert len(issues) == 1 and "OPVUCHT4" in issues[0].message

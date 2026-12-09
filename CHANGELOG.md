@@ -8,6 +8,88 @@ Depuis la **2.6.0**, l'entree du CHANGELOG est la source des notes de
 release : le pipeline l'extrait (`tools/changelog_excerpt.py`) pour remplir le
 titre et le corps du brouillon GitHub. Ecrire l'entree AVANT de taguer.
 
+## [2.11.0] — 2026-12-09
+
+*Consoles générées utilisables en jeu, logistique des transferts, trois contrôles de plus*
+
+### Consoles générées
+
+- **Console d'atelier réparée et enrichie** : la classe de dialogue générée
+  était morte à la compilation (`lot == null` sur `ItemStack`, qui est une
+  **struct** → CS0019) et la console s'ouvrait **vide**. Le démontage, le tri,
+  l'approvisionnement, les outils rapides, l'ambiance et le vidage
+  refonctionnent.
+- **Transfert rapide par coffres préfixés** : menu dédié qui liste les
+  structures chargées possédant des coffres `TR_*` (la structure de la
+  console, les vaisseaux **amarrés** et les entités du playfield à 10 km,
+  triées par distance) avec leur nombre de piles ; une saisie `1-3`
+  (source-destination) vide tous les `TR_*` de la source vers ceux de la
+  destination. L'écran dédié est réécrit **à chaque action** — l'`Execute`
+  d'un état ne se déclenche pas à la navigation, le rafraîchissement est donc
+  porté par l'`OptionExecute` du menu.
+- **Dernière saisie mémorisée avec la sauvegarde** : les deux transferts
+  gardent la dernière entrée validée dans une variable de dialogue
+  persistante (`param1: dbplayer_string` + `SetGlobalVar`, relue à l'ouverture
+  de la console) et un bouton **« Refaire »** la rejoue — elle survit à un
+  arrêt/relancement du jeu.
+- **Transfert de container par nom de vaisseau** : `SOURCE>@VAISSEAU:DEST`
+  (nom affiché en jeu, amarré inclus) remplace `#ID:DEST`, illisible en jeu
+  et non résolu par `API_GetStructure` sur une structure amarrée. Les noms de
+  coffres restent **locaux à chaque structure** : deux structures peuvent
+  porter un coffre du même nom sans conflit.
+- **Radar paginé** : les LCD `ECRAN_RADAR`, `ECRAN_RADAR_1`, `ECRAN_RADAR_2`…
+  affichent désormais **une page chacun** de la liste triée par distance
+  (en-tête `[2/4]`), jusqu'à **80 entités** au lieu de 30, écrans en trop
+  affichés `-`. Avant, chaque écran recevait la même liste complète.
+- **Rafraîchissement global** : option « RAFRAÎCHIR TOUS les écrans » du menu
+  principal (tri + transfert + stats + radar d'un clic) et **AUTO écrans
+  (10 s)** / STOP AUTO — boucle `CallLater` hors dialogue, garde statique
+  anti-doublon, qui s'arrête quand le playfield est déchargé.
+- **Écran de stats** : « Puiss. *prod* / *conso* » (capacité des générateurs /
+  consommation courante, en kW) et « Détruits % » au lieu de « Dégâts % » —
+  `DamageLevel` est la fraction de blocs **détruits**, un bloc seulement
+  abîmé ne compte pas et l'API n'expose aucun point de vie par bloc. Plus de
+  `NullReferenceException` : les réservoirs absents (`FuelTank`,
+  `OxygenTank`, `PentaxidTank`) rendent **null**, tous les accès passent par
+  un lecteur gardé.
+- **Aide intégrée** : nouvelles sections (transfert rapide, tous les écrans en
+  une fois) et limites documentées (aucun capteur n'est exposé par l'API, la
+  boucle AUTO s'arrête au déchargement du playfield).
+
+### Contrôles pré-lancement
+
+- **`scan_loot_references`** : `LootList` de bloc pointant vers un conteneur
+  inexistant, `LootGroup` inconnu, conteneur partagé trop pauvre, conteneur
+  vide non déclaré, groupes de vaisseaux acceptés dans `PlanetVessels`.
+- **`scan_is_hunting_inconnu`** : `IsHunting` sur une espèce qui n'a pas de
+  variante de chasse dans le client — le comportement est alors `null` et le
+  chargement du secteur lève un `NullReferenceException` (`JoinDrive`).
+- **`scan_base_attack_stability`** : amplificateurs du crash d'attaque de base
+  (`FriendAlertRadius`/`FriendAlertProbability` non nuls, transport d'attaque
+  sous 12 points).
+- **`scan_dialogue_functions`** : accepte les retours d'interface de l'API
+  (`IStructure`, `IEntity`, `IContainer`, `ILcd`, `IPlayer`) — un
+  `IStructure MaFonction(...)` était signalé à tort comme un appel nu.
+
+### Modèle IA
+
+- `pass_perception` ne réécrit plus `FriendAlertRadius`/`FriendAlertProbability`
+  (levier retiré) : une cible partagée entre alliés déclenche le bug de
+  recyclage des cibles du client, `ArgumentNullException` en boucle.
+
+### Documentation
+
+- `docs/limites_moteur.md` : mécanique du crash d'attaque de base (IL du
+  client), `IsHunting` inconnu, réservoirs null, `GetStructure` sur un amarré,
+  `DamageLevel`, capteurs non exposés.
+- README FR/EN : encart 2.11.0 et contrôles ajoutés.
+
+### Tests
+
+- Nouveaux tests : stabilité des attaques de base, `IsHunting` inconnu,
+  transfert rapide, réservoirs absents, radar paginé, et compilation csc
+  réelle des arbres de dialogue (`test_arbres_dialogue_compilent`).
+
 ## [2.10.1] — 2026-12-05
 
 *Correctif CI : tests de conflit indépendants du poste*
