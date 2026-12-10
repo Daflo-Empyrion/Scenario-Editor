@@ -3106,18 +3106,18 @@ def test_base_attack_soldiers_must_see_player(tmp_path):
     fixed = (
         "{ +Entity Name: ZiraxMinigunBaseAttack, Ref: ZiraxMinigun\n"
         "  { Child VisionSensor\n"
-        '    VisibleTypes: "Player,HV,SV,CV,BA,PlayerBike,NPCFighter,EnemyDrone"\n'
+        '    VisibleTypes: "Player,HV,SV,CV,PlayerBike,NPCFighter,EnemyDrone"\n'
         "  }\n"
         "  { Child TargetSensor\n"
-        '    AttackableTypes: "Player,PlayerBike,HV,SV,CV,BA,Animal,EnemyDrone,NPCFighter"\n'
+        '    AttackableTypes: "Player,HV,SV,CV,PlayerBike,NPCFighter,EnemyDrone,Animal"\n'
         "  }\n"
         "}\n"
         "{ +Entity Name: ZiraxShotgunBaseAttack, Ref: ZiraxShotgun\n"
         "  { Child VisionSensor\n"
-        '    VisibleTypes: "Player,HV,SV,CV,BA,PlayerBike,NPCFighter,EnemyDrone"\n'
+        '    VisibleTypes: "Player,HV,SV,CV,PlayerBike,NPCFighter,EnemyDrone"\n'
         "  }\n"
         "  { Child TargetSensor\n"
-        '    AttackableTypes: "Player,PlayerBike,HV,SV,CV,BA,Animal,EnemyDrone,NPCFighter"\n'
+        '    AttackableTypes: "Player,HV,SV,CV,PlayerBike,NPCFighter,EnemyDrone,Animal"\n'
         "  }\n"
         "}\n")
     (conf / "EClassConfig.ecf").write_text(fixed, encoding="utf-8")
@@ -3125,6 +3125,20 @@ def test_base_attack_soldiers_must_see_player(tmp_path):
     issues = [i for i in run_launch_checks(tmp_path, "")
               if "debarquement" in i.message]
     assert issues == []
+
+    # vecu 10/12 : ajouter BA aux deux listes (la 1re version du correctif)
+    # verrouille l'IA sur la base, toujours a portee -> le joueur n'est
+    # jamais engage. Le scan doit le signaler.
+    avec_ba = fixed.replace(
+        'VisibleTypes: "Player,HV,SV,CV,PlayerBike,NPCFighter,EnemyDrone"',
+        'VisibleTypes: "Player,HV,SV,CV,BA,PlayerBike,NPCFighter,EnemyDrone"'
+    ).replace(
+        'AttackableTypes: "Player,HV,SV,CV,PlayerBike,NPCFighter,EnemyDrone,Animal"',
+        'AttackableTypes: "Player,PlayerBike,HV,SV,CV,BA,Animal,EnemyDrone,NPCFighter"')
+    (conf / "EClassConfig.ecf").write_text(avec_ba, encoding="utf-8")
+    res_ba = scan_base_attack_vision(tmp_path)
+    assert len(res_ba) == 2, res_ba
+    assert all("BA" in det for _, _, det in res_ba)
 
 
 def test_base_attack_stability_amplifiers_are_warned(tmp_path):

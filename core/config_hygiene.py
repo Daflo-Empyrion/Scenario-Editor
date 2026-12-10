@@ -2969,13 +2969,20 @@ def scan_is_hunting_inconnu(scenario: Path,
 
 def scan_base_attack_vision(scenario: Path) -> list:
     """[(fichier, ligne, detail)] des troupes de debarquement qui ne voient
-    pas le joueur.
+    ou ne ciblent pas le joueur.
 
     Les deux classes de soldats laches par un transport de base attaquent
     les structures : leur `VisionSensor` vanilla ne contient que
     `VisibleSubTypes: "BA"`. Elles ignorent donc le defenseur (et ne
-    reagissent pas a ses tirs). Le correctif est un `VisibleTypes` avec
-    `Player` + `BA` et un `TargetSensor` avec `BA` + `Player`.
+    reagissent pas a ses tirs). Le correctif est de reprendre la liste de
+    `ZiraxMinigun` (le soldat qui attaque) : `VisibleTypes` ET
+    `AttackableTypes` avec `Player`, **SANS `BA`**.
+
+    Vecu 10/12/2026 : la premiere version du correctif ajoutait `BA` aux
+    deux listes ; la base etant toujours a portee, l'IA s'y verrouillait
+    et n'engageait jamais le joueur. `BA` est donc un DEFAUT ici (les
+    robots de combat AssaultMech/Mechanoid, eux, gardent `BA` : ils ne
+    sont pas concernes par ce scan).
     """
     root = Path(scenario)
     eclass = root / "Content" / "Configuration" / "EClassConfig.ecf"
@@ -3000,15 +3007,15 @@ def scan_base_attack_vision(scenario: Path) -> list:
         else:
             if "Player" not in types:
                 manques.append("Player absent de VisibleTypes")
-            if "BA" not in types:
-                manques.append("BA absent de VisibleTypes")
+            if "BA" in types:
+                manques.append("BA dans VisibleTypes (l'IA vise la base)")
         if cible is None:
-            manques.append("TargetSensor absent (BA/Player non cibles)")
+            manques.append("TargetSensor absent (joueur non ciblable)")
         else:
             if "Player" not in cibles:
                 manques.append("Player absent d'AttackableTypes")
-            if "BA" not in cibles:
-                manques.append("BA absent d'AttackableTypes")
+            if "BA" in cibles:
+                manques.append("BA dans AttackableTypes (l'IA vise la base)")
         if manques:
             line = debut
             for k, ln in enumerate(bloc):
