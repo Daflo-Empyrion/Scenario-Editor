@@ -2598,3 +2598,23 @@ de `resources.assets`) et `scan_poi_group_blueprints` (erreur).
   attaquent normalement ; une vague hostile dediee au joueur se fait par
   un scenario `AttackType: PlayerAttack` (idiome vanille `DarkFaction01`),
   jamais teste ici.
+
+## `AttackType: PlayerAttack` : refusé par la commande `ba w` (moteur)
+- **Symptome** : `ba w <scenario> <prix>` sur un scenario
+  `AttackType: PlayerAttack` affiche les unites generees
+  (`BaseAttack Units: ZiraxMinigun SoldierSurvZirax Level:1/5/5/5`) puis
+  `Attack Spawned`, mais **rien n'apparait en jeu**.
+- **Cause** : le moteur refuse explicitement cette combinaison :
+  `Player attack called in SpawnUnitsForAttack, it should not be called
+  here`. `PlayerAttack` releve d'un ordonnanceur distinct (idiome
+  DarkFaction), pas du systeme d'attaque de base — donc **aucun test
+  manuel en console n'est possible** pour ce type.
+- **Consequence pratique** : un scenario `PlayerAttack` correctement forme
+  reste dormant ; c'est le moteur qui decide de le declencher (comme les
+  zombies DarkFaction). Le controle prelaunch le signale
+  (« groupe PlayerAttack absent des ScenarioGroup ») — et signale
+  **aussi** le scenario vanilla `DarkFaction01`, donc ce n'est pas une
+  preuve d'erreur.
+- **Logique d'attaque cote binaire** : introuvable dans le client
+  (`Empyrion.exe`, `Assembly-CSharp*.dll` : 0 occurrence de
+  `SpawnUnitsForAttack`) — elle vit cote serveur.
