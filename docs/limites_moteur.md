@@ -2575,3 +2575,26 @@ de `resources.assets`) et `scan_poi_group_blueprints` (erreur).
   + note d'aide. A valider en jeu par Daflo : detruire un bloc complet
   doit faire monter le % (si meme 0 avec blocs detruits, l'adaptateur
   ne rafraichit pas la valeur et la ligne sera a retirer).
+
+## Troupes de debarquement : elles visent le GENERATEUR, le joueur ensuite
+- **Symptome** : apres le depot des soldats, ils ne attaquent pas le
+  defenseur ; they cherchent le generateur de la base, et n'engagent le
+  joueur qu'accessoirement (il faut passer devant eux plusieurs fois).
+- **Ce n'est PAS un bug de scenario** : constate le 10/12/2026 sur une
+  configuration **100 % vanille** (`EClassConfig.ecf` identique au jeu,
+  diff = 3 alias `Mechanoid*`). Les `Zirax*BaseAttack` sont livres avec un
+  `VisionSensor` qui ne voit que `VisibleSubTypes: "BA"` (la base) et
+  trois armes dont deux anti-blocs (`DestroyBlocksWeapon`,
+  `EMPAttackBlocksWeapon`, classe `EMPAttackBlocks`) : leur mission est de
+  detruire la base, pas de chasser le joueur.
+- **Ce qui a ete teste sans effet** (et donc inutile) : ajouter `Player`
+  aux `VisibleTypes`/`AttackableTypes`, une arme unique, un `AttackType:
+  BaseAttack_SoldierWave` (aggrave : transport immobilise, aucun
+  largage), retirer les capteurs de groupe de `ZiraxMinigun`, reduire a 2
+  soldats par transport (ambauchait seulement la mobilite). **A retenir** :
+  le largage de transports de troupes est pilote par le moteur ; la classe
+  larguee (meme un `ZiraxMinigun` de POI) devient un sapeur.
+- **Ce qui marche a la place** : les troupes de garnison (NPC des POI)
+  attaquent normalement ; une vague hostile dediee au joueur se fait par
+  un scenario `AttackType: PlayerAttack` (idiome vanille `DarkFaction01`),
+  jamais teste ici.
