@@ -10,51 +10,51 @@ titre et le corps du brouillon GitHub. Ecrire l'entree AVANT de taguer.
 
 ## [2.11.0] — 2026-12-09
 
-*Consoles générées utilisables en jeu, logistique des transferts, trois contrôles de plus*
+*Générateur de consoles réparé et étendu, trois contrôles pré-lancement de plus*
 
-### Consoles générées
+### Générateur de consoles (Outils → Codex → Marchands)
 
-- **Console d'atelier réparée et enrichie** : la classe de dialogue générée
-  était morte à la compilation (`lot == null` sur `ItemStack`, qui est une
-  **struct** → CS0019) et la console s'ouvrait **vide**. Le démontage, le tri,
-  l'approvisionnement, les outils rapides, l'ambiance et le vidage
-  refonctionnent.
-- **Transfert rapide par coffres préfixés** : menu dédié qui liste les
-  structures chargées possédant des coffres `TR_*` (la structure de la
-  console, les vaisseaux **amarrés** et les entités du playfield à 10 km,
-  triées par distance) avec leur nombre de piles ; une saisie `1-3`
-  (source-destination) vide tous les `TR_*` de la source vers ceux de la
-  destination. L'écran dédié est réécrit **à chaque action** — l'`Execute`
-  d'un état ne se déclenche pas à la navigation, le rafraîchissement est donc
-  porté par l'`OptionExecute` du menu.
-- **Dernière saisie mémorisée avec la sauvegarde** : les deux transferts
-  gardent la dernière entrée validée dans une variable de dialogue
-  persistante (`param1: dbplayer_string` + `SetGlobalVar`, relue à l'ouverture
-  de la console) et un bouton **« Refaire »** la rejoue — elle survit à un
-  arrêt/relancement du jeu.
-- **Transfert de container par nom de vaisseau** : `SOURCE>@VAISSEAU:DEST`
-  (nom affiché en jeu, amarré inclus) remplace `#ID:DEST`, illisible en jeu
-  et non résolu par `API_GetStructure` sur une structure amarrée. Les noms de
-  coffres restent **locaux à chaque structure** : deux structures peuvent
-  porter un coffre du même nom sans conflit.
-- **Radar paginé** : les LCD `ECRAN_RADAR`, `ECRAN_RADAR_1`, `ECRAN_RADAR_2`…
-  affichent désormais **une page chacun** de la liste triée par distance
-  (en-tête `[2/4]`), jusqu'à **80 entités** au lieu de 30, écrans en trop
-  affichés `-`. Avant, chaque écran recevait la même liste complète.
+Le bouton « Régénérer les consoles commerçantes » écrit aussi la **console
+d'atelier** dans le scénario ouvert ; les changements ci-dessous concernent
+**tout scénario** sur lequel on lance cette régénération.
+
+- **Arbre de dialogue réparé** : le C# généré ne compilait plus (`lot == null`
+  sur `ItemStack`, qui est une **struct** → CS0019). La classe de dialogue
+  était morte et la console **s'ouvrait vide** dans tout scénario régénéré.
+  Le test csc des arbres (`test_arbres_dialogue_compilent`) reproduit
+  désormais l'erreur avant le jeu.
+- **Transfert rapide par numéros** : nouvelle section du menu de la console.
+  Elle liste les structures chargées qui ont des coffres préfixés `TR_*`
+  (structure courante, vaisseaux **amarrés**, entités du playfield à 10 km,
+  triées par distance) avec leur nombre de piles ; une saisie `1-3` vide tous
+  les `TR_*` de la source vers ceux de la destination, avec un rapport sur un
+  écran dédié. Le rafraîchissement de cet écran est porté par l'option cliquée
+  (l'`Execute` d'un état ne se déclenche pas à la navigation, constaté en jeu).
+- **Dernière saisie mémorisée dans la sauvegarde** : les deux transferts
+  gardent la dernière entrée validée dans une variable de dialogue persistante
+  (`param1: dbplayer_string` + `SetGlobalVar`, relue à l'ouverture de la
+  console) et proposent « Refaire » : l'entrée survit à un arrêt du jeu.
+- **Transfert vers une autre structure par son nom** : le format `#ID:DEST`
+  est remplacé par une recherche par **nom affiché en jeu** — l'ID n'est pas
+  lisible dans l'interface et `API_GetStructure` ne résout pas une structure
+  amarrée. Les noms de coffres restent locaux à chaque structure.
+- **Radar réparti sur plusieurs écrans** : quand plusieurs LCD `ECRAN_RADAR*`
+  sont posés, chacun reçoit **une page** de la liste triée par distance
+  (en-tête `[2/4]`) au lieu de la même liste complète ; plafond porté de 30 à
+  **80 entités**, écrans en trop affichés `-`.
 - **Rafraîchissement global** : option « RAFRAÎCHIR TOUS les écrans » du menu
-  principal (tri + transfert + stats + radar d'un clic) et **AUTO écrans
+  principal (tri + transfert + stats + radar en une action) et **AUTO écrans
   (10 s)** / STOP AUTO — boucle `CallLater` hors dialogue, garde statique
-  anti-doublon, qui s'arrête quand le playfield est déchargé.
+  contre le double démarrage, arrêtée au déchargement du playfield.
 - **Écran de stats** : « Puiss. *prod* / *conso* » (capacité des générateurs /
-  consommation courante, en kW) et « Détruits % » au lieu de « Dégâts % » —
-  `DamageLevel` est la fraction de blocs **détruits**, un bloc seulement
-  abîmé ne compte pas et l'API n'expose aucun point de vie par bloc. Plus de
-  `NullReferenceException` : les réservoirs absents (`FuelTank`,
-  `OxygenTank`, `PentaxidTank`) rendent **null**, tous les accès passent par
-  un lecteur gardé.
-- **Aide intégrée** : nouvelles sections (transfert rapide, tous les écrans en
-  une fois) et limites documentées (aucun capteur n'est exposé par l'API, la
-  boucle AUTO s'arrête au déchargement du playfield).
+  consommation courante) et « Détruits % » au lieu de « Dégâts % »
+  (`DamageLevel` est la fraction de blocs **détruits** : un bloc seulement
+  abîmé ne compte pas, et l'API n'expose pas les points de vie par bloc).
+  Plus de `NullReferenceException` quand un réservoir est absent
+  (`FuelTank`/`OxygenTank`/`PentaxidTank` rendent **null**).
+- **Aide intégrée** : sections transfert rapide et rafraîchissement global,
+  plus les limites constatées (aucun capteur exposé par l'API, durée de vie
+  de la boucle AUTO).
 
 ### Contrôles pré-lancement
 
@@ -62,7 +62,7 @@ titre et le corps du brouillon GitHub. Ecrire l'entree AVANT de taguer.
   inexistant, `LootGroup` inconnu, conteneur partagé trop pauvre, conteneur
   vide non déclaré, groupes de vaisseaux acceptés dans `PlanetVessels`.
 - **`scan_is_hunting_inconnu`** : `IsHunting` sur une espèce qui n'a pas de
-  variante de chasse dans le client — le comportement est alors `null` et le
+  variante de chasse dans le client — le comportement est `null` et le
   chargement du secteur lève un `NullReferenceException` (`JoinDrive`).
 - **`scan_base_attack_stability`** : amplificateurs du crash d'attaque de base
   (`FriendAlertRadius`/`FriendAlertProbability` non nuls, transport d'attaque
@@ -88,7 +88,7 @@ titre et le corps du brouillon GitHub. Ecrire l'entree AVANT de taguer.
 
 - Nouveaux tests : stabilité des attaques de base, `IsHunting` inconnu,
   transfert rapide, réservoirs absents, radar paginé, et compilation csc
-  réelle des arbres de dialogue (`test_arbres_dialogue_compilent`).
+  réelle des arbres de dialogue.
 
 ## [2.10.1] — 2026-12-05
 
