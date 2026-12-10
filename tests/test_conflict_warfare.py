@@ -311,6 +311,30 @@ def test_drone_targets_extended(tmp_path):
     assert n2 == 0 and t3 == t2
 
 
+def test_drone_targets_laissent_les_transports_de_troupes():
+    """Vecu 10/12 : le capteur de ciblage active sur les transports de
+    troupes (la vanille le laisse commente sur ces classes) les faisait
+    rester au-dessus de la base en oscillant apres le depot des soldats —
+    attaque jamais terminee, compteur `ongoing` bloque (« allowed=1,
+    ongoing=2 »). Les transports doivent rester a la vanille."""
+    from core.conflict_warfare import _ensure_drone_targets
+    ecf = (
+        "{ +Entity Name: DroneTroopsTransport\n"
+        "  DroneType: TroopsTransportDrone\n"
+        "}\n"
+        "{ +Entity Name: DroneTroopsTransportBaseAttackSmall, "
+        "Ref: DroneTroopsTransport\n"
+        "}\n"
+        "{ +Entity Name: DroneBomberAttackBase\n"
+        "}\n"
+    )
+    t2, n = _ensure_drone_targets(ecf)
+    assert n == 1                      # seul le bombardier est touche
+    avant, apres = t2.split('DroneBomberAttackBase')
+    assert 'AITarget-1' not in avant   # transports intacts
+    assert 'AITarget-1' in apres
+
+
 def test_hostile_reputation_added(tmp_path):
     """Une faction hostile absente de Human:1 tombe sur le défaut moteur et
     ses drones ignorent le joueur : le pass doit ajouter une entrée à 0."""

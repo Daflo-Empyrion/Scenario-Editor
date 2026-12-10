@@ -1241,12 +1241,23 @@ def _ensure_spawn_entries(text: str, entries: list) -> tuple:
 def _is_planet_drone(name: str) -> bool:
     """Drones PLANÉTAIRES visés par la passe : tout nom contenant Drone
     sauf les drones joueur, spatiaux, gabarits/tests et modules de
-    vaisseau (BA_/CV_ClusterDrone)."""
+    vaisseau (BA_/CV_ClusterDrone).
+
+    Les TRANSPORTS DE TROUPES sont exclus (vecu 10/12/2026) : leur
+    `DroneType: TroopsTransportDrone` dépose les soldats puis doit
+    repartir ; le capteur de ciblage qu'on leur activait (la vanille le
+    laisse COMMENTE sur ces classes) les faisait rester au-dessus de la
+    base en oscillant de 1-2 m, l'attaque ne se terminait jamais, le
+    compteur `ongoing` du moteur restait bloqué et les raids suivants
+    étaient refusés (« BA attack: not attacking as there is an ongoing
+    attack (allowed=1, ongoing=2) »)."""
     if "Drone" not in name:
         return False
     if "Space" in name or "PlayerDrone" in name:
         return False
     if "Template" in name or "Test" in name or "ClusterDrone" in name:
+        return False
+    if "TroopsTransport" in name or "TroopTransport" in name:
         return False
     return True
 
