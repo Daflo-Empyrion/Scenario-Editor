@@ -10,53 +10,11 @@ titre et le corps du brouillon GitHub. Ecrire l'entree AVANT de taguer.
 
 ## [2.11.0] — 2026-12-09
 
-*Générateur de consoles réparé et étendu, trois contrôles pré-lancement de plus*
-
-### Générateur de consoles (Outils → Codex → Marchands)
-
-Le bouton « Régénérer les consoles commerçantes » écrit aussi la **console
-d'atelier** dans le scénario ouvert ; les changements ci-dessous concernent
-**tout scénario** sur lequel on lance cette régénération.
-
-- **Arbre de dialogue réparé** : le C# généré ne compilait plus (`lot == null`
-  sur `ItemStack`, qui est une **struct** → CS0019). La classe de dialogue
-  était morte et la console **s'ouvrait vide** dans tout scénario régénéré.
-  Le test csc des arbres (`test_arbres_dialogue_compilent`) reproduit
-  désormais l'erreur avant le jeu.
-- **Transfert rapide par numéros** : nouvelle section du menu de la console.
-  Elle liste les structures chargées qui ont des coffres préfixés `TR_*`
-  (structure courante, vaisseaux **amarrés**, entités du playfield à 10 km,
-  triées par distance) avec leur nombre de piles ; une saisie `1-3` vide tous
-  les `TR_*` de la source vers ceux de la destination, avec un rapport sur un
-  écran dédié. Le rafraîchissement de cet écran est porté par l'option cliquée
-  (l'`Execute` d'un état ne se déclenche pas à la navigation, constaté en jeu).
-- **Dernière saisie mémorisée dans la sauvegarde** : les deux transferts
-  gardent la dernière entrée validée dans une variable de dialogue persistante
-  (`param1: dbplayer_string` + `SetGlobalVar`, relue à l'ouverture de la
-  console) et proposent « Refaire » : l'entrée survit à un arrêt du jeu.
-- **Transfert vers une autre structure par son nom** : le format `#ID:DEST`
-  est remplacé par une recherche par **nom affiché en jeu** — l'ID n'est pas
-  lisible dans l'interface et `API_GetStructure` ne résout pas une structure
-  amarrée. Les noms de coffres restent locaux à chaque structure.
-- **Radar réparti sur plusieurs écrans** : quand plusieurs LCD `ECRAN_RADAR*`
-  sont posés, chacun reçoit **une page** de la liste triée par distance
-  (en-tête `[2/4]`) au lieu de la même liste complète ; plafond porté de 30 à
-  **80 entités**, écrans en trop affichés `-`.
-- **Rafraîchissement global** : option « RAFRAÎCHIR TOUS les écrans » du menu
-  principal (tri + transfert + stats + radar en une action) et **AUTO écrans
-  (10 s)** / STOP AUTO — boucle `CallLater` hors dialogue, garde statique
-  contre le double démarrage, arrêtée au déchargement du playfield.
-- **Écran de stats** : « Puiss. *prod* / *conso* » (capacité des générateurs /
-  consommation courante) et « Détruits % » au lieu de « Dégâts % »
-  (`DamageLevel` est la fraction de blocs **détruits** : un bloc seulement
-  abîmé ne compte pas, et l'API n'expose pas les points de vie par bloc).
-  Plus de `NullReferenceException` quand un réservoir est absent
-  (`FuelTank`/`OxygenTank`/`PentaxidTank` rendent **null**).
-- **Aide intégrée** : sections transfert rapide et rafraîchissement global,
-  plus les limites constatées (aucun capteur exposé par l'API, durée de vie
-  de la boucle AUTO).
+*Contrôles pré-lancement renforcés, passe « réalisme IA » stabilisée*
 
 ### Contrôles pré-lancement
+
+Ces contrôles portent sur la configuration du scénario ouvert, quel qu'il soit.
 
 - **`scan_loot_references`** : `LootList` de bloc pointant vers un conteneur
   inexistant, `LootGroup` inconnu, conteneur partagé trop pauvre, conteneur
@@ -67,28 +25,28 @@ d'atelier** dans le scénario ouvert ; les changements ci-dessous concernent
 - **`scan_base_attack_stability`** : amplificateurs du crash d'attaque de base
   (`FriendAlertRadius`/`FriendAlertProbability` non nuls, transport d'attaque
   sous 12 points).
-- **`scan_dialogue_functions`** : accepte les retours d'interface de l'API
-  (`IStructure`, `IEntity`, `IContainer`, `ILcd`, `IPlayer`) — un
-  `IStructure MaFonction(...)` était signalé à tort comme un appel nu.
+- **`scan_dialogue_functions`** accepte les retours d'interface de l'API
+  (`IStructure`, `IEntity`, `IContainer`, `ILcd`, `IPlayer`) : un
+  `IStructure MaFonction(...)` n'est plus signalé comme un appel nu.
 
 ### Modèle IA
 
-- `pass_perception` ne réécrit plus `FriendAlertRadius`/`FriendAlertProbability`
-  (levier retiré) : une cible partagée entre alliés déclenche le bug de
-  recyclage des cibles du client, `ArgumentNullException` en boucle.
+- La passe « réalisme IA » (`core/ai_realism.py`) ne réécrit plus
+  `FriendAlertRadius`/`FriendAlertProbability` : le levier est retiré. Une
+  cible partagée entre alliés déclenche le bug de recyclage des cibles du
+  client (`ArgumentNullException` en boucle) ; le défaut du moteur est la
+  valeur stable.
 
 ### Documentation
 
 - `docs/limites_moteur.md` : mécanique du crash d'attaque de base (IL du
-  client), `IsHunting` inconnu, réservoirs null, `GetStructure` sur un amarré,
-  `DamageLevel`, capteurs non exposés.
-- README FR/EN : encart 2.11.0 et contrôles ajoutés.
+  client), `IsHunting` inconnu, `GetStructure` sur une structure amarrée,
+  `DamageLevel`, réservoirs null, capteurs non exposés.
 
 ### Tests
 
-- Nouveaux tests : stabilité des attaques de base, `IsHunting` inconnu,
-  transfert rapide, réservoirs absents, radar paginé, et compilation csc
-  réelle des arbres de dialogue.
+- Nouveaux tests pour les trois contrôles et pour la compilation réelle des
+  arbres de dialogue générés (csc).
 
 ## [2.10.1] — 2026-12-05
 

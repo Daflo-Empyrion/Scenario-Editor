@@ -26,24 +26,18 @@ systeme de securite qui preserve tes scenarios d'origine.
 Documentation complete : `wiki_app_fr.md` (ou `wiki_app_en.md`), consultables
 aussi depuis le menu Aide de l'application.
 
-> **Nouveautes 2.11.0 — generateur de consoles repare et etendu, trois controles de plus** :
-> le bouton **« Regenerer les consoles »** (Outils > Codex > Marchands) ecrit
-> la console d'atelier dans **n'importe quel scenario ouvert** ; l'arbre de
-> dialogue genere ne compilait plus (`lot == null` sur la structure `ItemStack`)
-> et la console s'ouvrait vide : corrige a la source, avec un test qui compile
-> le C# genere avant d'ecrire le fichier. Le generateur produit en plus un
-> **transfert rapide par numeros** entre structures (coffres prefixes `TR_*`,
-> vaisseaux amarres reconnus), la **memoire de la derniere saisie dans la
-> sauvegarde** avec un bouton « Refaire », un **radar reparti sur plusieurs
-> ecrans** (une page par LCD, 80 entites), le **rafraichissement de tous les
-> ecrans** d'un clic ou toutes les 10 s, et un ecran de stats corrige
-> (production/consommation, fraction de blocs detruits, reservoirs absents).
-> Cote pre-lancement, des controles de plus refusent un **`LootList` de bloc**
-> vers un conteneur inexistant, un **`IsHunting`** sur une espece sans variante
-> de chasse (NRE au chargement du secteur) et les **amplificateurs du crash
-> d'attaque de base** (`FriendAlertRadius` non nul, transport sous 12 points).
-> Le modele IA ne reecrit plus `FriendAlertRadius` : c'est la valeur stable du
-> moteur.
+> **Nouveautes 2.11.0 — controles pre-lancement renforces, passe « realisme IA » stabilisee** :
+> trois controles de plus portent sur la configuration du scenario ouvert, quel
+> qu'il soit : un **`LootList` de bloc** qui pointe vers un conteneur
+> inexistant (ou un `LootGroup` inconnu, un conteneur partage trop pauvre, un
+> conteneur vide non declare), un **`IsHunting`** sur une espece qui n'a pas de
+> variante de chasse dans le client (le chargement du secteur levait un
+> `NullReferenceException`), et les **amplificateurs du crash d'attaque de
+> base** (`FriendAlertRadius` non nul, transport d'attaque sous 12 points). Le
+> controle des dialogues accepte desormais les retours d'interface de l'API
+> (`IStructure`, `IContainer`…) au lieu de les prendre pour des appels nus. La
+> passe « realisme IA » ne reecrit plus `FriendAlertRadius` : le defaut du
+> moteur est la valeur stable.
 
 > **Nouveautes 2.10.1 — equilibrage par famille et synchro production guidee** :
 > chaque regle d'equilibrage accepte desormais **une valeur par famille**
@@ -430,22 +424,16 @@ its own), and a safety system that preserves your original scenarios.
 Full documentation: `wiki_app_en.md` (or `wiki_app_fr.md`), also available
 from the application's Help menu.
 
-> **What's new in 2.11.0 — the console generator fixed and extended, plus checks**:
-> the **"Regenerate consoles"** button (Tools > Codex > Traders) writes the
-> workshop console into **whichever scenario is open**; the generated dialogue
-> tree no longer compiled (`lot == null` on the `ItemStack` struct) and the
-> console opened empty: fixed at the source, with a test compiling the
-> generated C# before the file is written. The generator also produces a
-> **numbered quick transfer** between structures (`TR_*`-prefixed containers,
-> docked vessels included), the **last entry remembered in the save** with a
-> "Redo" button, a **radar spread over several screens** (one page per LCD, 80
-> entities), **one-click refresh of every screen** (or every 10 s), and a
-> corrected stats screen (production/consumption, destroyed-block fraction,
-> missing tanks). Pre-launch checks now also refuse a block **`LootList`**
-> pointing at a missing container, an **`IsHunting`** on a creature without a
-> chase variant (null-ref on sector load) and the **base-attack crash
-> amplifiers** (non-zero `FriendAlertRadius`, transport under 12 points). The
-> AI model no longer writes `FriendAlertRadius`: the engine default is the
+> **What's new in 2.11.0 — stronger pre-launch checks, stabilised AI realism pass**:
+> three more checks apply to the configuration of whichever scenario is open:
+> a block **`LootList`** pointing at a missing container (or an unknown
+> `LootGroup`, a shared container too poor, an undeclared empty container), an
+> **`IsHunting`** on a creature without a chase variant in the client (sector
+> load raised a `NullReferenceException`), and the **base-attack crash
+> amplifiers** (non-zero `FriendAlertRadius`, attack transport under 12
+> points). The dialogue check now accepts API interface return types
+> (`IStructure`, `IContainer`…) instead of flagging them as bare calls. The AI
+> realism pass no longer writes `FriendAlertRadius`: the engine default is the
 > stable value.
 
 > **What's new in 2.10.1 — per-family balancing and a guided production sync**:
