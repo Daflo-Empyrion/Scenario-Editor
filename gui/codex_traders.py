@@ -1025,6 +1025,7 @@ class TradersTab(QWidget):
         # Console commerçante : regeneration depuis les configs courantes
         row = QHBoxLayout()
         self.btn_regen = QPushButton(t("console.regen.button"))
+        self.btn_regen.setToolTip(t("console.regen.button_tip"))
         self.btn_regen.clicked.connect(self._regen_consoles)
         row.addWidget(self.btn_regen)
         row.addStretch(1)

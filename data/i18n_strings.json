@@ -15307,6 +15307,10 @@
   "fr": "{n} bloc(s) introuvable(s) dans les sources (définitions absentes).",
   "en": "{n} block(s) not found in the sources (definitions missing)."
  },
+ "console.regen.button_tip": {
+  "fr": "Réécrit licences, stock, dialogues et routage des consoles depuis les configs du scénario ouvert. La console (marchands et atelier) n'existe en jeu que si ses blocs ont été installés dans ce scénario puis posés : cette action met à jour une installation existante, elle ne crée pas la console.",
+  "en": "Rewrites licences, stock, dialogues and console item routing from the open scenario's configs. The console (traders and workshop) only exists in game if its blocks were installed in this scenario and placed: this action updates an existing installation, it does not create the console."
+ },
  "console.regen.button": {
   "fr": "Régénérer les consoles commerçantes",
   "en": "Regenerate merchant consoles"
