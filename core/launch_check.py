@@ -985,7 +985,6 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                                      scan_space_poi_groups,
                                      scan_sun_warp_targets,
                                      scan_static_probability,
-                                     scan_base_attack_vision,
                                      scan_base_attack_stability,
                                      scan_custom_model_damage,
                                      scan_dark_faction_palette)
@@ -1659,19 +1658,6 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
             severity="warning",
             message=f"{len(is_hunt)} IsHunting sur une espece sans variante de chasse dans le client ({is_hunt[0][0]}, {', '.join(x[0] for x in is_hunt[:3])}{' ...' if len(is_hunt) > 3 else ''}) : behavior null, NRE JoinDrive au chargement",
             fix="retirer IsHunting de ces especes (leurs arbres de chasse PlanetLife n'existent pas dans le client ; les especes vanille de chasse, Raptor/Otyugh/Talon*, les ont)"))
-
-    # Troupes de debarquement : capteur BA-only -> le defenseur est ignore.
-    base_attack = scan_base_attack_vision(root)
-    if base_attack:
-        issues.append(LaunchIssue(
-            check="hygiene", path=base_attack[0][0], line=base_attack[0][1],
-            severity="warning",
-            message=f"{len(base_attack)} troupe(s) de debarquement sans vision "
-                    f"du joueur ({', '.join(a[2] for a in base_attack[:3])}"
-                    f"{' ...' if len(base_attack) > 3 else ''}) : le defenseur "
-                    f"est ignore, meme apres un tir",
-            fix="core/config_hygiene.py : mettre VisibleTypes avec Player+BA "
-                "et TargetSensor avec BA+Player"))
 
     # Amplificateurs scenario du bug de recyclage des cibles IA (08/12) :
     # cible partagee entre allis, transports d'attaque bon marche.

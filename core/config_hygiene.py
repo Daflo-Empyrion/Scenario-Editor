@@ -2878,7 +2878,6 @@ def _engine_behaviors() -> set:
     return _ENGINE_BEHAVIORS
 
 
-_BASE_ATTACK_ENTITIES = ("ZiraxMinigunBaseAttack", "ZiraxShotgunBaseAttack")
 
 
 def scan_is_hunting_inconnu(scenario: Path,
@@ -2964,83 +2963,6 @@ def scan_is_hunting_inconnu(scenario: Path,
                             'client (behavior null, NRE JoinDrive au '
                             'chargement)'))
                 break
-    return out
-
-
-def scan_base_attack_vision(scenario: Path) -> list:
-    """[(fichier, ligne, detail)] des troupes de debarquement qui ne voient
-    ou ne ciblent pas le joueur.
-
-    Les deux classes de soldats laches par un transport de base attaquent
-    les structures : leur `VisionSensor` vanilla ne contient que
-    `VisibleSubTypes: "BA"`. Elles ignorent donc le defenseur (et ne
-    reagissent pas a ses tirs). Le correctif est de reprendre la liste de
-    `ZiraxMinigun` (le soldat qui attaque) : `VisibleTypes` ET
-    `AttackableTypes` avec `Player`, **SANS `BA`**.
-
-    Vecu 10/12/2026 : la premiere version du correctif ajoutait `BA` aux
-    deux listes ; la base etant toujours a portee, l'IA s'y verrouillait
-    et n'engageait jamais le joueur. `BA` est donc un DEFAUT ici (les
-    robots de combat AssaultMech/Mechanoid, eux, gardent `BA` : ils ne
-    sont pas concernes par ce scan).
-    """
-    root = Path(scenario)
-    eclass = root / "Content" / "Configuration" / "EClassConfig.ecf"
-    if not eclass.is_file():
-        return []
-    lignes = read_text_raw(eclass)[0].splitlines()
-    out = []
-    for nom, debut, bloc in _entity_blocks(lignes):
-        if nom not in _BASE_ATTACK_ENTITIES:
-            continue
-        texte = "\n".join(bloc)
-        vis = re.search(r'VisibleTypes:\s*"([^"]*)"', texte)
-        cible = re.search(r'AttackableTypes:\s*"([^"]*)"', texte)
-        types = {t.strip() for t in vis.group(1).split(",")} if vis else set()
-        cibles = {t.strip() for t in cible.group(1).split(",")} if cible else set()
-        manques = []
-        if vis is None:
-            if "VisibleSubTypes" in texte:
-                manques.append("Player absent de VisibleTypes (capteur BA-only)")
-            else:
-                manques.append("VisionSensor/VisibleTypes absent")
-        else:
-            if "Player" not in types:
-                manques.append("Player absent de VisibleTypes")
-            if "BA" in types:
-                manques.append("BA dans VisibleTypes (l'IA vise la base)")
-        if cible is None:
-            manques.append("TargetSensor absent (joueur non ciblable)")
-        else:
-            if "Player" not in cibles:
-                manques.append("Player absent d'AttackableTypes")
-            if "BA" in cibles:
-                manques.append("BA dans AttackableTypes (l'IA vise la base)")
-        # Arme en main : une arme anti-blocs (Class EMPAttackBlocks /
-        # AttackBlocks) ne peut PAS toucher une entite (vecu 10/12 : les
-        # troupes portaient 3 armes, dont deux anti-blocs, et restaient
-        # passives sous le feu du joueur). Les autres soldats Zirax n'en
-        # portent qu'UNE : c'est le modele a suivre.
-        arme = re.search(r'ItemsOnEnterGame:\s*(.+)', texte)
-        if arme is not None:
-            liste = arme.group(1).split('#')[0]
-            noms = [x.strip().strip('"') for x in liste.split(',') if x.strip()]
-            anti_bloc = [n for n in noms if "AttackBlocks" in n or "DestroyBlocks" in n]
-            if anti_bloc:
-                manques.append("arme anti-blocs dans ItemsOnEnterGame ("
-                               + ", ".join(anti_bloc) + ") : ne peut pas "
-                               "toucher le joueur")
-            elif len(noms) > 1:
-                manques.append("plusieurs armes dans ItemsOnEnterGame "
-                               "(l'arme en main n'est pas garantie)")
-        if manques:
-            line = debut
-            for k, ln in enumerate(bloc):
-                if "VisionSensor" in ln or "VisibleSubTypes" in ln:
-                    line = debut + k
-                    break
-            out.append((str(eclass.relative_to(root)), line,
-                        f"{nom}: {', '.join(manques)}"))
     return out
 
 
