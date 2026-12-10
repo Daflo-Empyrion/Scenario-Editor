@@ -1345,6 +1345,42 @@ def masque_verrues(chapters: list) -> int:
     return n
 
 
+# Cibles `NearPoi` de la vanille qui ne peuvent JAMAIS se declencher : aucun
+# prefab, POI de playfield ni entite ne porte ce nom (verifie le 10/12 par le
+# controle des references croisees, 5 occurrences). « Phalanx Emitter » : les
+# prefabs BAO_TalonArPhallanxEmitter(.Story) ont pour DisplayName « Phalanx
+# Extractor », deja present dans la meme liste avec BAOTalonArPhalanx.
+NOMS_POI_MORTS = ("Phalanx Emitter",)
+
+
+def purge_noms_poi_morts(chapters: list) -> int:
+    """Retire des listes `Names` des actions `NearPoi`/`PoiDiscovered` les
+    noms de NOMS_POI_MORTS. Renvoie le nombre d'entrees retirees (0 = rien)."""
+    from core.yamllite.model import remove_entry
+
+    n = 0
+
+    def walk(nodes):
+        nonlocal n
+        for node in nodes:
+            if getattr(node, "key", None) == "ActionTitle":
+                # `get()` rend la VALEUR : pour la liste il faut le NOEUD
+                names = None
+                for ch in getattr(node, "children", None) or []:
+                    if getattr(ch, "key", None) == "Names":
+                        names = ch
+                        break
+                if node.get("Check") in ("NearPoi", "PoiDiscovered") and names is not None:
+                    for item in list(names.children):
+                        v = (getattr(item, "value", "") or "").strip().strip("'\"")
+                        if v in NOMS_POI_MORTS and remove_entry(names.children, item):
+                            n += 1
+            walk(getattr(node, "children", None) or [])
+
+    walk(chapters)
+    return n
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--scenario", default=r"C:/Dev/Frontier-FR")
@@ -1399,12 +1435,16 @@ def main() -> int:
         if not args.force:
             # Le chapitre existe : il reste l'entretien du PDA (verrues).
             masques = masque_verrues(chapters)
-            if not masques:
+            purges = purge_noms_poi_morts(chapters)
+            if not masques and not purges:
                 print(f"{CHAPTER_KEY} deja present ({len(chapters)} chapitres) "
                       f"-- rien a faire (--force pour le remplacer).")
                 return 0
             yaml_p.write_bytes(doc.render().encode("utf-8"))
-            print(f"verrues vanille masquees : {masques} (PDA.yaml seul)")
+            if masques:
+                print(f"verrues vanille masquees : {masques} (PDA.yaml seul)")
+            if purges:
+                print(f"cibles POI mortes retirees : {purges} (PDA.yaml seul)")
             return 0
         jetons = tuple([CHAPTER_KEY, JOURNAL_KEY, VIDEO_KEY,
                         CONTRAT_CHASSE_KEY]
@@ -1421,6 +1461,9 @@ def main() -> int:
     masques = masque_verrues(chapters)
     if masques:
         print(f"verrues vanille masquees : {masques}")
+    purges = purge_noms_poi_morts(chapters)
+    if purges:
+        print(f"cibles POI mortes retirees : {purges}")
 
     chap = build_chapter(chapters)
     root.children.append(chap)
