@@ -3140,6 +3140,25 @@ def test_base_attack_soldiers_must_see_player(tmp_path):
     assert len(res_ba) == 2, res_ba
     assert all("BA" in det for _, _, det in res_ba)
 
+    # vecu 10/12 (2e passe) : les troupes portaient TROIS armes dont deux
+    # anti-blocs (Class EMPAttackBlocks) -> incapables de toucher une
+    # entite, passives sous le feu. Les autres soldats Zirax n'en portent
+    # qu'une : une arme anti-blocs ou une liste multiple doit etre signalee.
+    avec_armes = fixed.replace(
+        "ZiraxMinigunBaseAttack, Ref: ZiraxMinigun\n",
+        "ZiraxMinigunBaseAttack, Ref: ZiraxMinigun\n"
+        '  ItemsOnEnterGame: "ZiraxMinigunWeapon,DestroyBlocksWeapon,'
+        'EMPAttackBlocksWeapon"\n'
+    ).replace(
+        "ZiraxShotgunBaseAttack, Ref: ZiraxShotgun\n",
+        "ZiraxShotgunBaseAttack, Ref: ZiraxShotgun\n"
+        '  ItemsOnEnterGame: "ZiraxShotgunWeapon,DestroyBlocksWeapon,'
+        'EMPAttackBlocksWeapon"\n')
+    (conf / "EClassConfig.ecf").write_text(avec_armes, encoding="utf-8")
+    res_armes = scan_base_attack_vision(tmp_path)
+    assert len(res_armes) == 2, res_armes
+    assert all("anti-blocs" in det for _, _, det in res_armes)
+
 
 def test_base_attack_stability_amplifiers_are_warned(tmp_path):
     """Vecu 08/12 : « ArgumentNullException ... key » en boucle pendant une

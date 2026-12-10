@@ -3016,6 +3016,23 @@ def scan_base_attack_vision(scenario: Path) -> list:
                 manques.append("Player absent d'AttackableTypes")
             if "BA" in cibles:
                 manques.append("BA dans AttackableTypes (l'IA vise la base)")
+        # Arme en main : une arme anti-blocs (Class EMPAttackBlocks /
+        # AttackBlocks) ne peut PAS toucher une entite (vecu 10/12 : les
+        # troupes portaient 3 armes, dont deux anti-blocs, et restaient
+        # passives sous le feu du joueur). Les autres soldats Zirax n'en
+        # portent qu'UNE : c'est le modele a suivre.
+        arme = re.search(r'ItemsOnEnterGame:\s*(.+)', texte)
+        if arme is not None:
+            liste = arme.group(1).split('#')[0]
+            noms = [x.strip().strip('"') for x in liste.split(',') if x.strip()]
+            anti_bloc = [n for n in noms if "AttackBlocks" in n or "DestroyBlocks" in n]
+            if anti_bloc:
+                manques.append("arme anti-blocs dans ItemsOnEnterGame ("
+                               + ", ".join(anti_bloc) + ") : ne peut pas "
+                               "toucher le joueur")
+            elif len(noms) > 1:
+                manques.append("plusieurs armes dans ItemsOnEnterGame "
+                               "(l'arme en main n'est pas garantie)")
         if manques:
             line = debut
             for k, ln in enumerate(bloc):
