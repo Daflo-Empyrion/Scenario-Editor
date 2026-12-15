@@ -8,6 +8,113 @@ Depuis la **2.6.0**, l'entree du CHANGELOG est la source des notes de
 release : le pipeline l'extrait (`tools/changelog_excerpt.py`) pour remplir le
 titre et le corps du brouillon GitHub. Ecrire l'entree AVANT de taguer.
 
+## [2.12.0] — 2026-12-15
+
+*Contrôles pré-lancement étendus (PDA, effets, cultures, bundles), sauvegarde vérifiée*
+
+### Contrôles pré-lancement
+
+Ces contrôles portent sur la configuration du scénario ouvert, quel qu'il soit.
+
+- **`scan_pda_chapter_doublons`** (erreur) : deux chapitres PDA de même
+  `ChapterTitle` — le chargeur construit un dictionnaire par titre, le doublon
+  lève au chargement du scénario.
+- **`scan_pda_action_contract`** (erreur/avertissement) : action sans
+  `Description` (chapitre retiré au chargement), `InventoryContainsCountOfItem`
+  sans `Names` (NRE à chaque événement d'inventaire), `ItemsPickedUp` avec
+  `Names` (ne progresse jamais) ; plusieurs `Type` dans une action
+  `InventoryContainsCountOfItem` = le moteur logue « please use exactly one
+  Type » à chaque activation.
+- **`scan_pda_csv_cles`** (erreur) : clé `pda_*` citée par un chapitre et
+  absente du CSV — le PDA affiche la clé brute, sans erreur au log.
+- **`scan_pda_task_display`** (avertissement) : tâche PDA affichant plus de
+  10 actions — une ligne par action dans le suivi HUD.
+- **`scan_resource_spawn_specs`** (avertissement) : `SpawnResource` d'un POI
+  citant une ressource absente du `RandomResources` du playfield — le moteur
+  logue « No specification of random resource » et ne pose aucun gisement.
+- **`scan_furnace_input_collisions`** (erreur) : deux templates `Furn` à
+  entrée unique + `BaseItem` sur la même entrée — `Dictionary.Add` lève à la
+  construction de la map du four, four cassé au premier contact.
+- **`scan_status_effect_modify_contract`** (erreur) : child `Modify` sans
+  `Amount`/`SetValue`/`ModifyMaxValue`/`Value` = « Modify must have a
+  ModifyMaxValue or Value property! » au lancement, lecture de
+  StatusEffects.ecf avortée et effets suivants « Unknown temp effect ». La clé
+  documentée « MaxModify » n'existe pas côté moteur, et l'enum réel est
+  `Flat|Factor` (pas « Float »).
+- **`scan_status_effect_references`** (avertissement) : `Buff:` d'item, cure
+  `Debuff:`, `OnExpired`/`Mutex`/`Requires`/`Evolves` ou `Actions: buff()` qui
+  ne désigne aucun `{ StatusEffect Name: ... }` — ignoré silencieusement par
+  le jeu, le buff ne s'applique jamais.
+- **`scan_item_name_localisation`** (avertissement) : objet visible ajouté par
+  le scénario (absent de l'ItemsConfig vanille) sans ligne FR/EN/DE/RU dans
+  `Extras/Localization.csv` — la clé brute s'affiche en jeu. Vérifie aussi que
+  le CSV du scénario reste un sur-ensemble de celui du jeu.
+- **`scan_plant_chain`** : `Next`/`OnHarvest` d'une culture vers un bloc absent
+  — **erreur**, la plante reste au premier stade ou la récolte ne rend rien,
+  sans une ligne au log ; `FertileLevel` plus haut que tout `fertile_level` du
+  scénario, `SizeInBlocks` écrit en dalle verticale (la clé se lit X,Y,Z :
+  `"3,3,1"` pour une empreinte 3×3 d'un bloc de haut) et `GrowthTimeInfo`
+  différent de la somme des `GrowthRate` de la chaîne — avertissements (un
+  stade dure `GrowthRate` minutes : l'infobulle ment).
+- **`scan_bundle_prefab_materials`** (avertissement) : prefab d'un bundle du
+  scénario qui garde un emplacement de matériau vide — la pièce ne se dessine
+  pas, sans erreur au chargement ni au build Unity (deux matériaux Unity sous
+  le même nom : le second efface l'asset déjà référencé). Sans UnityPy
+  (dépendance optionnelle) le contrôle ne rend rien ; les bundles du jeu ne
+  sont jamais ouverts (`models2` : 3,7 Go).
+- **`scan_cristaux_semis`** (avertissement) : graine de cristal (orange, droite)
+  qui redevient craftable alors que sa recette doit rester `Target: ""`
+  (conservée mais neutre) — une régénération de Templates.ecf depuis la
+  vanille la rendrait de nouveau semable sur un plot.
+- **`scan_dialogue_option_cap`** (avertissement) : dialogue à plus de 12
+  options — le menu du jeu n'affiche que les 12 premières, sans aucune erreur
+  (une entrée en 13e position n'apparaît jamais).
+- **`scan_dialogues_localisation`** (erreur) : clé de dialogue Frontier absente
+  de `Dialogues.csv` ou avec une langue vide — la clé s'affiche brute en jeu
+  pour la langue manquante.
+- **Sauvegarde existante** : `tools/prelaunch_check.py ... --save <dossier>`
+  contrôle aussi une sauvegarde avant de la recharger — copie du PDA
+  différente de celle du scénario, et tâche/action PDA sans état chez le
+  joueur (`No ActionState found ... -- PDA updated?` puis NRE au chargement).
+
+### Générateur de consoles
+
+- **Dialogues localisés FR/EN/DE/RU** : `core/dialogues_i18n.py` — les textes
+  de dialogue deviennent des clés résolues par langue du jeu via
+  `Content/Configuration/Dialogues.csv` (mécanisme vanille `df_dlg_*`), la
+  passe tourne sur tout le fichier à chaque régénération.
+- **Aides HTML multilingues** : une page par langue (`Console_Aide_EN.html`…)
+  liées par une barre de langues en boutons cliables (français compris),
+  libellés UI et notes traduits ; un bloc sans traduction reste en français,
+  la page n'est jamais cassée.
+- **Licences marchands** : le nom des 69 items s'affichait en clé brute
+  (`Frontier_Licence_X`) — seules les clés `...info` étaient écrites ;
+  `console_traders` écrit désormais la clé de nom (FR/EN/DE/RU).
+- Gabarit court avalant les valeurs longues : le matcheur garde désormais le
+  PLUS LONG qui matche ; barre de langues absente des pages d'aide commerce
+  traduites (replace non réaffecté avant écriture).
+
+### Corrections
+
+- **Passes de conflit** : le capteur de ciblage n'est plus activé sur les
+  transports de troupes (la vanille le laisse commenté sur ces classes : leur
+  `DroneType: TroopsTransportDrone` gère seul approche, pose et retour) — un
+  transport qui oscillait au-dessus de la base bloquait l'attaque en cours
+  (`ongoing`) et refusait les raids suivants.
+
+### Documentation
+
+- `docs/limites_moteur.md` : nouveaux constats moteur (combat des troupes de
+  débarquement, `AttackType: PlayerAttack` refusé par la commande `ba w`,
+  cultures sans état d'alerte, modèles Blender PBR et z-fighting).
+- `docs/glossaire_proprietes.md` et `docs/ia_pnj_pistes.md` complétés.
+
+### Outils dev
+
+- `tools/build_finetune_dataset.py` + `tests/test_finetune_dataset.py` :
+  construction d'un jeu de données chat JSONL (code, docs, configs, missions
+  PDA), sans dépendance au poste.
+
 ## [2.11.0] — 2026-12-09
 
 *Contrôles pré-lancement renforcés, passe « réalisme IA » stabilisée*

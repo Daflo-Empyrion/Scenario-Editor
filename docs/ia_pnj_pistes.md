@@ -161,3 +161,38 @@ RangePatrol (aucun cargo autonome ni vaisseau en dérive).
 Vérification en jeu à chaque étape : commandes admin `ba` (base attack),
 debug IA (`BAIDebugEMainSwitch`), logs `PlanetLifeManager` et
 `Behavior does not exists` pour valider les arbres préchargés.
+
+## CONCLUSION DU 10/12/2026 : le comportement des troupes est VANILLE
+
+Test en configuration **100 % vanille** (`EClassConfig.ecf` identique au
+jeu) sur deux parties : les troupes de debarquement **visent d'abord le
+generateur** de la base et n'engagent le joueur qu'accessoirement (il faut
+passer devant elles plusieurs fois ; certaines jamais). Ce n'est donc pas
+reglable en configuration.
+
+**Tout ce qui a ete teste SANS EFFET** (ne pas refaire) :
+- ajouter `Player` a `VisibleTypes` / `AttackableTypes` des deux classes
+  `ZiraxMinigunBaseAttack` / `ZiraxShotgunBaseAttack` ;
+- remplacer leurs 3 armes (dont `DestroyBlocksWeapon` et
+  `EMPAttackBlocksWeapon`, classe `EMPAttackBlocks`) par l'arme unique du
+  parent ;
+- retirer les capteurs de groupe ajoutes a `ZiraxMinigun`
+  (`GroupDirectionSensor`, `MaxCountInGroup`, `GroupLeaderPriority`) ;
+- reduire a 2 soldats par transport au lieu de 5 (n'a ameliore que la
+  **mobilite** : le bourrage physique etait reel) ;
+- larguer un vrai `ZiraxMinigun` de POI a la place de la classe « BaseAttack » :
+  il devient sapeur lui aussi (le contexte de largage prime sur la classe) ;
+- `AttackType: BaseAttack_SoldierWave` : **pire** (transport immobilise,
+  aucun largage) ;
+- `AttackType: PlayerAttack` : les unites sont bien generees mais le moteur
+  repond `Player attack called in SpawnUnitsForAttack, it should not be
+  called here` -> aucun declenchement manuel possible (`ba w` refuse).
+
+**Ce qui reste vrai et utile** :
+- un transport de troupes qui reste en vol apres le depot = capteur
+  `AITarget-1: DroneDetection` active sur la classe de transport (la
+  vanille le laisse commente) -> le retirer ;
+- `BA attack: Scenario not found: price N` = le scenario demande plus de
+  points que le budget (`OptimalCount` x CP) -> caler `OptimalCount` a 1 ;
+- piste non testee : `AttackType: PlayerAttack` dans un scenario separe
+  (idiome DarkFaction), declenche par l'ordonnanceur du moteur seulement.

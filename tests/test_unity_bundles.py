@@ -84,3 +84,60 @@ def test_trouver_bundle_ordre_des_racines(tmp_path):
     # le bundle du jeu n'est pas dans le scenario : la 2e racine le trouve
     assert trouver_bundle("models", [scen, jeu]) == jeu / "Bundles/models"
     assert trouver_bundle("absent", [scen, jeu]) is None
+
+
+class _Ptr:
+    def __init__(self, obj):
+        self._obj = obj
+        self.path_id = 0 if obj is None else id(obj)   # pointeur NUL = materiau efface
+
+    def read(self):
+        return self._obj
+
+
+class _Go:
+    def __init__(self, actif, *composants):
+        self.m_IsActive, self.m_Components = actif, [_Ptr(c) for c in composants]
+
+
+class Transform:
+    def __init__(self, *enfants):
+        self.m_GameObject, self.m_Children = None, [_Ptr(e) for e in enfants]
+
+
+class MeshRenderer:
+    def __init__(self, actif, *materiaux):
+        self.m_Enabled, self.m_Materials = actif, [_Ptr(m) for m in materiaux]
+
+
+class SkinnedMeshRenderer(MeshRenderer):
+    pass
+
+
+def _noeud(actif, *enfants, rendus=()):
+    """Un GameObject actif/inactif portant son Transform (ses `enfants`) et
+    ses `rendus` — la structure reelle : le Transform est UN composant du GO."""
+    tr = Transform(*enfants)
+    tr.m_GameObject = _Ptr(_Go(actif, tr, *rendus))
+    return tr
+
+
+def test_emplacements_vides_compte_les_rendus_actifs_seuls():
+    """Vecu 13/12 (baies hydroponiques de Frontier) : un materiau Unity
+    recree sous un nom deja pris EFFACE le premier, deja reference —
+    l'emplacement reste vide et la piece ne se dessine pas. Ne comptent que
+    les rendus ACTIFS : un maillage de collision au rendu coupe (GeneratorMST3
+    de Frontier) ou pose sous un GameObject inactif ne dessine jamais."""
+    from core.unity_bundles import _emplacements_vides
+    materiau = object()
+    tige = _noeud(True, rendus=(MeshRenderer(True, materiau),))
+    collision = _noeud(True, rendus=(MeshRenderer(False, None),))
+    cache = _noeud(False, rendus=(MeshRenderer(True, None),))
+    feuille = _noeud(True, rendus=(SkinnedMeshRenderer(True, materiau, None, materiau),))
+    sans = _noeud(True, rendus=(MeshRenderer(False),))
+    racine = _noeud(True, tige, collision, cache, feuille, sans)
+    racine.m_Children.append(_Ptr(racine))            # un cycle ne bloque pas
+    assert _emplacements_vides(_Ptr(racine)) == 1
+    feuille.m_GameObject.read().m_Components[1].read().m_Materials[1] = _Ptr(materiau)
+    assert _emplacements_vides(_Ptr(racine)) == 0
+    assert _emplacements_vides(_Ptr(None)) == 0

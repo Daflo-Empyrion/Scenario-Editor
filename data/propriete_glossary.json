@@ -702,7 +702,7 @@
    "file": "BlocksConfig.ecf",
    "paths": [],
    "detail": "",
-   "exp": "Taille en blocs (et verrouillage d'échelle)."
+   "exp": "Taille en blocs (et verrouillage d'échelle). SizeInBlocks se lit X,Y,Z : \"3,1,3\" = 3×3 au sol et 1 de haut, \"3,3,1\" = 3 de haut (voir limites_moteur.md)."
   },
   {
    "name": "Bullet_use_per_shot",
@@ -878,7 +878,7 @@
    "file": "BlocksConfig.ecf",
    "paths": [],
    "detail": "",
-   "exp": "Agriculture et périssables."
+   "exp": "Agriculture et périssables. GrowthRate = minutes PAR STADE (une culture à un seul stade porte tout son cycle dans cette clé) ; GrowthTimeInfo = somme des GrowthRate de la chaîne, affichage seulement."
   },
   {
    "name": "CropYield",
@@ -886,7 +886,7 @@
    "file": "BlocksConfig.ecf",
    "paths": [],
    "detail": "",
-   "exp": "Agriculture et périssables."
+   "exp": "Agriculture et périssables. GrowthRate = minutes PAR STADE (une culture à un seul stade porte tout son cycle dans cette clé) ; GrowthTimeInfo = somme des GrowthRate de la chaîne, affichage seulement."
   },
   {
    "name": "Crosshair",
@@ -974,7 +974,7 @@
    "file": "BlocksConfig.ecf",
    "paths": [],
    "detail": "",
-   "exp": "Agriculture et périssables."
+   "exp": "Agriculture et périssables. GrowthRate = minutes PAR STADE (une culture à un seul stade porte tout son cycle dans cette clé) ; GrowthTimeInfo = somme des GrowthRate de la chaîne, affichage seulement."
   },
   {
    "name": "DoorClosesOnPower",
@@ -1110,7 +1110,7 @@
    "file": "BlocksConfig.ecf",
    "paths": [],
    "detail": "",
-   "exp": "Agriculture et périssables."
+   "exp": "Agriculture et périssables. GrowthRate = minutes PAR STADE (une culture à un seul stade porte tout son cycle dans cette clé) ; GrowthTimeInfo = somme des GrowthRate de la chaîne, affichage seulement."
   },
   {
    "name": "FertileLevel",
@@ -1118,7 +1118,7 @@
    "file": "BlocksConfig.ecf",
    "paths": [],
    "detail": "",
-   "exp": "Agriculture et périssables."
+   "exp": "Agriculture et périssables. GrowthRate = minutes PAR STADE (une culture à un seul stade porte tout son cycle dans cette clé) ; GrowthTimeInfo = somme des GrowthRate de la chaîne, affichage seulement."
   },
   {
    "name": "FoodDecayedItem",
@@ -1126,7 +1126,7 @@
    "file": "BlocksConfig.ecf",
    "paths": [],
    "detail": "",
-   "exp": "Agriculture et périssables."
+   "exp": "Agriculture et périssables. GrowthRate = minutes PAR STADE (une culture à un seul stade porte tout son cycle dans cette clé) ; GrowthTimeInfo = somme des GrowthRate de la chaîne, affichage seulement."
   },
   {
    "name": "FoodDecayTime",
@@ -1134,7 +1134,7 @@
    "file": "BlocksConfig.ecf",
    "paths": [],
    "detail": "",
-   "exp": "Agriculture et périssables."
+   "exp": "Agriculture et périssables. GrowthRate = minutes PAR STADE (une culture à un seul stade porte tout son cycle dans cette clé) ; GrowthTimeInfo = somme des GrowthRate de la chaîne, affichage seulement."
   },
   {
    "name": "ForceMaxCount",
@@ -1206,7 +1206,7 @@
    "file": "BlocksConfig.ecf",
    "paths": [],
    "detail": "",
-   "exp": "Agriculture et périssables."
+   "exp": "Agriculture et périssables. GrowthRate = minutes PAR STADE (une culture à un seul stade porte tout son cycle dans cette clé) ; GrowthTimeInfo = somme des GrowthRate de la chaîne, affichage seulement."
   },
   {
    "name": "GrowthTimeInfo",
@@ -1214,7 +1214,7 @@
    "file": "BlocksConfig.ecf",
    "paths": [],
    "detail": "",
-   "exp": "Agriculture et périssables."
+   "exp": "Agriculture et périssables. GrowthRate = minutes PAR STADE (une culture à un seul stade porte tout son cycle dans cette clé) ; GrowthTimeInfo = somme des GrowthRate de la chaîne, affichage seulement."
   },
   {
    "name": "Hardness",
@@ -1446,7 +1446,7 @@
    "file": "BlocksConfig.ecf",
    "paths": [],
    "detail": "",
-   "exp": "Agriculture et périssables."
+   "exp": "Agriculture et périssables. GrowthRate = minutes PAR STADE (une culture à un seul stade porte tout son cycle dans cette clé) ; GrowthTimeInfo = somme des GrowthRate de la chaîne, affichage seulement."
   },
   {
    "name": "IsRepairToBlueprint",
@@ -2224,7 +2224,7 @@
    "file": "BlocksConfig.ecf",
    "paths": [],
    "detail": "",
-   "exp": "Taille en blocs (et verrouillage d'échelle)."
+   "exp": "Taille en blocs (et verrouillage d'échelle). SizeInBlocks se lit X,Y,Z : \"3,1,3\" = 3×3 au sol et 1 de haut, \"3,3,1\" = 3 de haut (voir limites_moteur.md)."
   },
   {
    "name": "SizeInBlocksLocked",
@@ -2232,7 +2232,7 @@
    "file": "BlocksConfig.ecf",
    "paths": [],
    "detail": "",
-   "exp": "Taille en blocs (et verrouillage d'échelle)."
+   "exp": "Taille en blocs (et verrouillage d'échelle). SizeInBlocks se lit X,Y,Z : \"3,1,3\" = 3×3 au sol et 1 de haut, \"3,3,1\" = 3 de haut (voir limites_moteur.md)."
   },
   {
    "name": "SolarPanelEfficiency",

@@ -1258,6 +1258,130 @@ def test_tech_tree_more_than_nine_levels_is_a_warning(tmp_path):
     assert len(fautifs) == 1 and fautifs[0].severity == "warning"
 
 
+def test_plant_chain_broken_next_is_an_error(tmp_path):
+    """Vecu 13/12 : une culture dont `Next` nomme un bloc absent ne pousse
+    jamais, et `OnHarvest` casse rend la recolte muette — pas une ligne au
+    log. Un `FertileLevel` plus haut que tout `fertile_level` du scenario
+    tue la plante partout (avertissement, pas erreur)."""
+    from core.config_hygiene import scan_plant_chain
+    from core.launch_check import _check_hygiene
+
+    root = _ecf_scenario(tmp_path)
+    conf = root / "Content" / "Configuration"
+
+    def materiau(niveau):
+        (conf / "MaterialConfig.ecf").write_text(
+            "{ Material Name: fertile\n  fertile_level: %d\n}\n" % niveau,
+            encoding="utf-8")
+
+    # PlantDead n'a pas de Next : un cul-de-sac est legitime (vanille)
+    sain = (
+        "{ +Block Id: 700, Name: CultureS1\n"
+        "  Class: PlantGrowing\n"
+        "  { Child PlantGrowing\n"
+        "    Next: CultureS2\n"
+        "    GrowthRate: 15\n"
+        "    FertileLevel: 15\n"
+        "    OnDeath: PlantDead\n"
+        "  }\n"
+        "}\n"
+        "{ +Block Id: 701, Name: CultureS2\n"
+        "  Class: PlantGrowing\n"
+        "  { Child PlantGrowing\n"
+        "    Next: CultureS3\n"
+        "  }\n"
+        "}\n"
+        "{ +Block Id: 702, Name: CultureS3\n"
+        "  Class: CropsGrown\n"
+        "  { Child CropsGrown\n"
+        "    OnHarvest: CultureS1\n"
+        "  }\n"
+        "}\n"
+        "{ +Block Id: 703, Name: PlantDead\n"
+        "  Class: PlantGrowing\n"
+        "}\n")
+    (conf / "BlocksConfig.ecf").write_text(sain, encoding="utf-8")
+
+    materiau(20)
+    assert scan_plant_chain(root) == []
+
+    materiau(10)
+    assert scan_plant_chain(root) == [
+        ("CultureS1", "fertile", "FertileLevel 15 > fertile_level 10")]
+    assert [i for i in _check_hygiene(root)
+            if "FertileLevel" in i.message][0].severity == "warning"
+
+    materiau(20)
+    (conf / "BlocksConfig.ecf").write_text(
+        sain.replace("Next: CultureS2", "Next: CultureS9"), encoding="utf-8")
+    fautifs = [i for i in _check_hygiene(root) if "maillon" in i.message]
+    assert len(fautifs) == 1 and fautifs[0].severity == "error"
+    assert "CultureS9" in fautifs[0].message
+
+    # Vecu 13/12 : `SizeInBlocks` se lit X,Y,Z — "3,3,1" declare 3 de HAUT
+    # (fantome couche, cage de pose verticale) ; une empreinte 3x3 d'un bloc
+    # de haut est "3,1,3". Les plantes vanilla volumineuses ne sont pas
+    # touchees.
+    (conf / "BlocksConfig.ecf").write_text(
+        sain.replace("Class: PlantGrowing\n", 'Class: PlantGrowing\n  SizeInBlocks: "3,3,1"\n', 1),
+        encoding="utf-8")
+    assert scan_plant_chain(root) == [
+        ("CultureS1", "dalle", "SizeInBlocks 3,3,1 : 3 de haut, 1 de large ou de profond")]
+    dalles = [i for i in _check_hygiene(root) if "dalle verticale" in i.message]
+    assert len(dalles) == 1 and dalles[0].severity == "warning"
+    assert not [i for i in _check_hygiene(root) if "maillon" in i.message]
+
+    for taille in ("3,1,3", "3,2,3", "2,2,2", "1,3,1"):
+        (conf / "BlocksConfig.ecf").write_text(
+            sain.replace("Class: PlantGrowing\n",
+                         f'Class: PlantGrowing\n  SizeInBlocks: "{taille}"\n', 1),
+            encoding="utf-8")
+        assert scan_plant_chain(root) == [], taille
+
+
+def test_plant_growth_info_must_match_chain(tmp_path):
+    """Vecu 13/12 : une baie a un seul stade, `GrowthRate: 15` pour une
+    infobulle de 45 min. Le delai du tick vaut GrowthRate minutes PAR
+    STADE, l'infobulle est la somme de la chaine. Blocs ajoutes seulement :
+    la vanille a ses propres ecarts (ElderberryStage1 : 74 pour 34)."""
+    from core.config_hygiene import scan_plant_chain
+    from core.launch_check import _check_hygiene
+
+    root = _ecf_scenario(tmp_path)
+    conf = root / "Content" / "Configuration"
+
+    def baie(taux, ajoute=True):
+        entete = "{ +Block Id: 710, Name: Baie" if ajoute else "{ Block Name: Baie"
+        return (f"{entete}\n  Class: PlantGrowing\n  {{ Child PlantGrowing\n"
+                f"    Next: BaieMure\n    GrowthRate: {taux}\n  }}\n"
+                "  GrowthTimeInfo: 45, type: int, display: true\n}\n"
+                "{ +Block Id: 711, Name: BaieMure\n  Class: CropsGrown\n}\n")
+
+    (conf / "BlocksConfig.ecf").write_text(baie(45), encoding="utf-8")
+    assert scan_plant_chain(root) == []
+    assert not [i for i in _check_hygiene(root) if "infobulle" in i.message]
+
+    (conf / "BlocksConfig.ecf").write_text(baie(15), encoding="utf-8")
+    assert scan_plant_chain(root) == [
+        ("Baie", "growthinfo", "GrowthTimeInfo 45 min, chaine 15 min")]
+    fautifs = [i for i in _check_hygiene(root) if "infobulle de duree" in i.message]
+    assert len(fautifs) == 1 and fautifs[0].severity == "warning"
+    assert "Baie : GrowthTimeInfo 45 min" in fautifs[0].message
+
+    # deux stades : la somme fait foi ; bloc vanilla modifie : pas de scan
+    deux = baie(15).replace(
+        "Next: BaieMure", "Next: BaieS2").replace(
+        "{ +Block Id: 711, Name: BaieMure",
+        "{ +Block Id: 712, Name: BaieS2\n  Class: PlantGrowing\n"
+        "  { Child PlantGrowing\n    Next: BaieMure\n    GrowthRate: 30\n  }\n"
+        "}\n{ +Block Id: 711, Name: BaieMure")
+    (conf / "BlocksConfig.ecf").write_text(deux, encoding="utf-8")
+    assert scan_plant_chain(root) == []
+    (conf / "BlocksConfig.ecf").write_text(baie(34, ajoute=False),
+                                           encoding="utf-8")
+    assert scan_plant_chain(root) == []
+
+
 def test_template_on_a_variant_block_is_a_warning(tmp_path):
     """Vecu 04/12 : les variantes T2 avaient chacune leur Template en plus
     du bloc groupe -> double entree dans le constructeur (craft separe +
@@ -3271,3 +3395,705 @@ def test_planetvessels_accepts_group_names(tmp_path):
     assert _check_vessel_prefabs(root, {"opvucht4"}, "Playfields") == []
     issues = _check_vessel_prefabs(root, set(), "Playfields")
     assert len(issues) == 1 and "OPVUCHT4" in issues[0].message
+
+
+def test_spawn_resource_without_spec_is_warned(tmp_path):
+    """Vecu 11/12 : `RandomResources` vide, les POI portent encore
+    `SpawnResource` -> le moteur logue « No specification of random resource
+    'X' » et ne pose AUCUN gisement. Une spec `CountMinMax: [ 0, 0 ]` fait
+    taire l'alerte sans rien poser (max = 0)."""
+    from core.config_hygiene import scan_resource_spawn_specs
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    pf = root / "Playfields" / "TestPlanet"
+    pf.mkdir(parents=True)
+    yaml_texte = """RandomResources:
+    - Name: CrushedStoneResource
+      CountMinMax: [ 40, 50 ]
+    - Name: IronResource
+      CountMinMax: [ 0, 0 ]
+POIs:
+    - GroupName: G1
+      SpawnResource: ["IronResource:1-1", "CopperResource:1-3"]
+"""
+    (pf / "playfield_static.yaml").write_text(yaml_texte, encoding="utf-8")
+    rel = str(Path("Playfields") / "TestPlanet" / "playfield_static.yaml")
+    assert scan_resource_spawn_specs(root) == [(rel, 8, "CopperResource")]
+    issues = [i for i in _check_hygiene(root) if "SpawnResource" in i.message]
+    assert len(issues) == 1 and issues[0].severity == "warning"
+    assert issues[0].fix
+
+
+def test_furnace_input_collision_is_an_error(tmp_path):
+    """Vecu 11/12 : la map d'auto-conversion du four est un dictionnaire
+    `entree -> sortie` (DeployIcon, Dictionary.Add) : deux templates Furn a
+    entree unique + BaseItem sur la meme entree = exception au premier
+    contact avec un four. Les entrees distinctes passent, meme a sortie
+    identique (stations disjointes)."""
+    from core.config_hygiene import scan_furnace_input_collisions
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    (root / "Content" / "Configuration").mkdir(parents=True)
+    (root / "Content" / "Configuration" / "Templates.ecf").write_text(
+        """{ +Template Name: IronOre
+  BaseItem: true
+  CraftTime: 5
+  Target: "Furn"
+  { Child Inputs
+    RocheFerreuse: 15
+  }
+}
+{ +Template Name: CopperOre
+  BaseItem: true
+  CraftTime: 5
+  Target: "Furn"
+  { Child Inputs
+    RocheFerreuse: 15
+  }
+}
+{ +Template Name: GoldOre
+  BaseItem: true
+  CraftTime: 5
+  Target: "Furn"
+  { Child Inputs
+    RocheDoree: 15
+  }
+}
+""", encoding="utf-8")
+    rel = str(Path("Content") / "Configuration" / "Templates.ecf")
+    r = scan_furnace_input_collisions(root)
+    # la ligne vise le DEUXIEME template (le premier doublon detecte)
+    assert r == [(rel, 9, "RocheFerreuse", ("IronOre", "CopperOre"))]
+    issues = [i for i in _check_hygiene(root) if "collision(s) d'ENTREE" in i.message]
+    assert len(issues) == 1 and issues[0].severity == "error" and issues[0].fix
+def test_pda_chapter_duplicate_is_an_error(tmp_path):
+    """Vecu 11/12 : un chapitre PDA insere en double -> le chargeur PDA
+    construit un dictionnaire par titre de chapitre et `Dictionary.Add`
+    leve au chargement du scenario (crash « An item with the same key »).
+    Les TaskTitle en double, eux, sont toleres (46 dans la vanilla)."""
+    from core.config_hygiene import scan_pda_chapter_doublons
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    d = root / "Extras" / "PDA"
+    d.mkdir(parents=True)
+    nl_reel = chr(10)
+    lignes = [
+        "Chapters:",
+        "  - ChapterTitle: pda_A",
+        "    Category: SoloMission",
+        "  - ChapterTitle: pda_A",
+        "    Category: SoloMission",
+        "  - ChapterTitle: pda_B",
+        "    Category: SoloMission",
+    ]
+    (d / "PDA.yaml").write_text(nl_reel.join(lignes), encoding="utf-8")
+    rel = str(Path("Extras") / "PDA" / "PDA.yaml")
+    r = scan_pda_chapter_doublons(root)
+    assert len(r) == 1 and r[0][2] == "pda_A"
+    issues = [i for i in _check_hygiene(root) if "chapitre(s) PDA en DOUBLE" in i.message]
+    assert len(issues) == 1 and issues[0].severity == "error" and issues[0].fix
+
+
+def test_pda_action_contract_flags_dead_actions(tmp_path):
+    """Vecu 12/12 (quete des artefacts de Frontier-FR, 6 lancements perdus) :
+    le client 1.20.1 retire du PDA un chapitre dont une action n'a pas de
+    Description, fait un NRE a chaque evenement d'inventaire sur un
+    `InventoryContainsCountOfItem` sans Names, et ne fait jamais progresser
+    un `ItemsPickedUp` porteux de Names. Multi-Types = bruit au log seulement
+    (le tutoriel vanille l'utilise) : avertissement."""
+    from core.config_hygiene import scan_pda_action_contract
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    d = root / "Extras" / "PDA"
+    d.mkdir(parents=True)
+    sain = [
+        "Chapters:",
+        "  - ChapterTitle: pda_OK",             # pattern vanille pda_OeWKKCG
+        "    Category: SoloMission",
+        "    Tasks:",
+        "      - TaskTitle: pda_OK_T",
+        "        Actions:",
+        "          - ActionTitle: pda_OK_A1",
+        "            Description: pda_OK_D1",
+        "            Check: InventoryContainsCountOfItem",
+        "            Names:",
+        "              - Player",
+        "            Types:",
+        "              - Steak",
+        "          - ActionTitle: pda_OK_A2",    # ItemsPickedUp sans Names
+        "            Description: pda_OK_D2",
+        "            Check: ItemsPickedUp",
+        "            Types:",
+        "              - IronOre",
+    ]
+    casses = [
+        "  - ChapterTitle: pda_KO",
+        "    Category: SoloMission",
+        "    ChapterActivation:",
+        "      - Check: InventoryContainsCountOfItem",
+        "        Names:",
+        "          - Player",
+        "        Types:",
+        "          - Steak",
+        "          - Egg",
+        "    Tasks:",
+        "      - TaskTitle: pda_KO_T",
+        "        Actions:",
+        "          - ActionTitle: pda_KO_A1",
+        "            Check: ItemsPickedUp",
+        "            Description: pda_KO_D1",
+        "            Names:",
+        "              - Player",
+        "          - ActionTitle: pda_KO_A2",
+        "            Description: pda_KO_D2",
+        "            Check: InventoryContainsCountOfItem",
+        "            Types:",
+        "              - Steak",
+        "          - ActionTitle: pda_KO_A3",
+        "            Check: Signal",
+    ]
+    (d / "PDA.yaml").write_text(chr(10).join(sain), encoding="utf-8")
+    assert scan_pda_action_contract(root) == []
+
+    (d / "PDA.yaml").write_text(chr(10).join(sain + casses), encoding="utf-8")
+
+    def ligne(texte):                      # numero de ligne dans le fichier
+        return len(sain) + casses.index(texte) + 1
+
+    r = scan_pda_action_contract(root)
+    assert [(c[1], c[2], c[4]) for c in r] == [
+        (ligne("          - ActionTitle: pda_KO_A1"), "pda_KO_A1", "error"),
+        (ligne("          - ActionTitle: pda_KO_A2"), "pda_KO_A2", "error"),
+        (ligne("          - ActionTitle: pda_KO_A3"), "pda_KO_A3", "error"),
+        (ligne("      - Check: InventoryContainsCountOfItem"),
+         "InventoryContainsCountOfItem", "warning"),
+    ]
+    assert [c[3].split(" (")[0] for c in r] == [
+        "ItemsPickedUp avec Names",
+        "InventoryContainsCountOfItem sans Names",
+        "sans Description",
+        "InventoryContainsCountOfItem avec 2 Types : « Cannot create ... "
+        "action » au log a chaque activation"]
+    issues = _check_hygiene(root)
+    mortes = [i for i in issues if "PDA MORTE" in i.message]
+    assert (len(mortes), mortes[0].severity, bool(mortes[0].fix)) == (1, "error", True)
+    bruit = [i for i in issues if "multi-Types" in i.message]
+    assert (len(bruit), bruit[0].severity) == (1, "warning")
+
+
+def test_pda_csv_missing_keys_are_errors(tmp_path):
+    """Vecu 12/12 (Frontier-FR) : 66 cles de la quete des artefacts manquaient
+    au PDA.csv — le PDA affiche la cle brute (`pda_Archev_T1`), sans aucune
+    erreur au log. Les titres bruts du PDA vanille ne sont pas des cles."""
+    from core.config_hygiene import scan_pda_csv_cles
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    d = root / "Extras" / "PDA"
+    d.mkdir(parents=True)
+    nl = chr(10)
+    (d / "PDA.yaml").write_text(nl.join([
+        "Chapters:",
+        "  - ChapterTitle: pda_A",
+        "    Description: pda_A_D",
+        "    Tasks:",
+        "      - TaskTitle: pda_A_T",
+        "        Actions:",
+        "          - ActionTitle: pda_A_Act",
+        "            Description: pda_A_Act_D",
+        "  - ChapterTitle: AlienParasite",       # titre brut (FAQ vanille)
+        "    Description: descAlienParasite",
+        "    Tasks: []",
+    ]), encoding="utf-8")
+    complet = ["KEY,English,Deutsch,Français",
+               "# archives-terre-frontier,,,,,,,,,,,,,,,,,",
+               "pda_A,Mission,,Mission", "pda_A_D,Text,,Texte",
+               "pda_A_T,Task,,Tache", "pda_A_Act,Act,,Act",
+               "pda_A_Act_D,Text,,Texte"]
+    (d / "PDA.csv").write_text(nl.join(complet), encoding="utf-8")
+    assert scan_pda_csv_cles(root, base_config=tmp_path / "sans_vanille") == []
+
+    (d / "PDA.csv").write_text(nl.join(complet[:5]), encoding="utf-8")
+    r = scan_pda_csv_cles(root, base_config=tmp_path / "sans_vanille")
+    assert [(c[1], c[2]) for c in r] == [(7, "pda_A_Act"), (8, "pda_A_Act_D")]
+    issues = [i for i in _check_hygiene(root) if "absente(s) du CSV" in i.message]
+    assert (len(issues), issues[0].severity, bool(issues[0].fix)) == (
+        1, "error", True)
+
+
+def _ply_etat(chapitre: int, taches: dict) -> bytes:
+    """Un ChapterState tel que le client l'ecrit (versions 10 / 3 / 7)."""
+    import struct
+
+    chapitre -= 2 ** 32 if chapitre >= 2 ** 31 else 0     # int32 signe
+    action = (lambda a: bytes([7]) + struct.pack("<ii", a, 0) + bytes([0])
+              + struct.pack("<i", 0) + bytes([0, 0])
+              + struct.pack("<if", -1, 0.0) + bytes([0]))
+    corps = (bytes([10]) + struct.pack("<i", chapitre) + bytes([0])
+             + struct.pack("<hQ", 0, 0) + bytes([0])
+             + struct.pack("<i", len(taches)))
+    for tid, actions in taches.items():
+        corps += (bytes([3]) + struct.pack("<ii", tid, len(actions))
+                  + b"".join(action(a) for a in actions) + bytes([0, 0]))
+    return corps + bytes([0])            # dataOverrides : null (ReadDict)
+
+
+def test_pda_saved_state_stale_is_an_error(tmp_path):
+    """Vecu 12/12 (quete des artefacts, 6 lancements perdus) : le moteur
+    cherche l'etat d'une tache ou d'une action par le hash de son TITRE et
+    reutilise celui du `.ply` du joueur — un titre change = « No ActionState
+    found ... -- PDA updated? » puis NRE a chaque chargement. La sauvegarde
+    charge aussi SA copie du PDA, pas celle du scenario."""
+    from core.config_hygiene import _fnv1a, scan_pda_saved_state
+    from core.launch_check import check_save_pda
+
+    root = _build_scenario(tmp_path)
+    d = root / "Extras" / "PDA"
+    d.mkdir(parents=True)
+    (d / "PDA.yaml").write_text(chr(10).join([
+        "Creator: Eleon Game Studios",
+        "Chapters:",
+        "  - ChapterTitle: pda_A",
+        "    Category: SoloMission",
+        "    Tasks:",
+        "      - TaskTitle: pda_A_T1",
+        "        Actions:",
+        "          - ActionTitle: pda_A_T1_A1",
+        "            Description: pda_A_T1_A1_D",
+        "      - TaskTitle: pda_A_T2",
+        "        Actions:",
+        "          - ActionTitle: pda_A_T2_A1",
+        "            Description: pda_A_T2_A1_D",
+        "  - ChapterTitle: pda_B",
+        "    Category: SoloMission",
+    ]), encoding="utf-8")
+    chap = (_fnv1a("Eleon Game Studios") + 3 * _fnv1a("pda_A")) & 0xFFFFFFFF
+    save = tmp_path / "save"
+    ply = save / "Players" / "7656119.ply"
+    ply.parent.mkdir(parents=True)
+    bruit = bytes(range(1, 80))           # octets 0x0A parasites autour de l'etat
+
+    # sain : l'etat porte tout ce que la definition declare (+ une action en trop)
+    ply.write_bytes(bruit + _ply_etat(chap, {
+        _fnv1a("pda_A_T1"): {_fnv1a("pda_A_T1_A1"), 12345},
+        _fnv1a("pda_A_T2"): {_fnv1a("pda_A_T2_A1")}}) + bruit)
+    assert scan_pda_saved_state(d / "PDA.yaml", ply) == []
+    assert check_save_pda(root, save) == []
+
+    # obsolete : tache 1 renommee, tache 2 avec une action de plus
+    ply.write_bytes(bruit + _ply_etat(chap, {
+        _fnv1a("pda_Ancienne"): {_fnv1a("pda_A_T1_A1")},
+        _fnv1a("pda_A_T2"): set()}) + bruit)
+    assert scan_pda_saved_state(d / "PDA.yaml", ply) == [
+        ("pda_A", "pda_A_T1", "", "tache absente de l'etat du joueur"),
+        ("pda_A", "pda_A_T2", "pda_A_T2_A1",
+         "1 action(s) absente(s) de l'etat du joueur")]
+    issues = check_save_pda(root, save)
+    assert (len(issues), issues[0].severity, bool(issues[0].fix)) == (
+        1, "error", True)
+
+    # la sauvegarde charge SA copie du PDA : differente du scenario
+    (save / "PDA").mkdir()
+    (save / "PDA" / "PDA.yaml").write_bytes(
+        (d / "PDA.yaml").read_bytes() + b"# une difference")
+    assert sorted(i.severity for i in check_save_pda(root, save)) == [
+        "error", "warning"]
+
+    # .ply vide ou illisible : aucun constat, pas d'exception
+    ply.write_bytes(b"")
+    assert [i.severity for i in check_save_pda(root, save)] == ["warning"]
+
+
+def test_pda_task_display_warns_overloaded_tasks(tmp_path):
+    """Vecu 12/12 (Frontier-FR) : 22 actions dans une tache = 22 lignes dans
+    le suivi HUD. Le client 1.20.1 n'y imprime que les actions a DisplayTitle
+    vrai : avertissement au-dela de la plus grande tache du PDA vanille (10)."""
+    from core.config_hygiene import scan_pda_task_display
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    d = root / "Extras" / "PDA"
+    d.mkdir(parents=True)
+    nl = chr(10)
+
+    def tache(nom, n, **props):
+        l = [f"      - TaskTitle: {nom}", "        Actions:"]
+        for i in range(n):
+            l += [f"          - ActionTitle: {nom}_A{i}",
+                  f"            Description: {nom}_D{i}"]
+            l += [f"            {k}: {v}" for k, v in props.items()]
+        return l
+
+    sain = ["Chapters:", "  - ChapterTitle: pda_OK", "    Tasks:"] + \
+        tache("pda_OK_T", 10)                                    # au seuil
+    masquee = ["  - ChapterTitle: pda_MASQ", "    Tasks:"] + \
+        tache("pda_MASQ_T", 30, DisplayTitle="false")            # 0 ligne
+    (d / "PDA.yaml").write_text(nl.join(sain + masquee), encoding="utf-8")
+    assert scan_pda_task_display(root) == []
+
+    lourd = ["  - ChapterTitle: pda_LOURD", "    Tasks:"] + \
+        tache("pda_LOURD_T", 22)
+    (d / "PDA.yaml").write_text(nl.join(sain + masquee + lourd),
+                                encoding="utf-8")
+    assert scan_pda_task_display(root) == [
+        (str(Path("Extras/PDA/PDA.yaml")), len(sain + masquee) + 3,
+         "pda_LOURD_T", 22)]
+    issues = [i for i in _check_hygiene(root) if "sur le HUD" in i.message]
+    assert (len(issues), issues[0].severity, bool(issues[0].fix)) == (
+        1, "warning", True)
+
+
+def test_dialogues_localisation_manquante(tmp_path):
+    """Vecu 13/12 : les textes de dialogue sont des cles resolues par
+    langue via Dialogues.csv — une cle sans ligne CSV (ou sans les 4
+    langues) s'affiche brute en jeu pour une langue au moins."""
+    from core.config_hygiene import scan_dialogues_localisation
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    d = root / "Content" / "Configuration"
+    d.mkdir(parents=True)
+    nl = chr(10)
+    entete = nl.join([
+        "KEY,English,Deutsch,Français,Italiano,Spanish,",
+        "Portuguese (Euro),Portuguese (Brazil),Polish,Russian,",
+        "Japanese,Chinese (simplified),Chinese (traditional),",
+        "Korean,Turkish,Greek,Dutch,Vietnamese"])
+    (d / "Dialogues.ecf").write_text(nl.join([
+        "{ +Dialogue Name: Frontier_Test",
+        "  NPCName: fa_app_npc",
+        "  Output: fa_absente",
+        "  Option_1: fc_incomplete",
+        "}"]), encoding="utf-8")
+    # cas fautif : CSV absent -> TOUTES les cles s'affichent brutes
+    r = scan_dialogues_localisation(root)
+    assert [(x[1], x[3]) for x in r] == [
+        ("fa_absente", "absente de Dialogues.csv"),
+        ("fa_app_npc", "absente de Dialogues.csv"),
+        ("fc_incomplete", "absente de Dialogues.csv")]
+    issues = [i for i in _check_hygiene(root) if "Dialogues.csv" in i.path]
+    assert (len(issues), issues[0].severity, bool(issues[0].fix)) == (
+        1, "error", True)
+
+    # cas sain : les deux cles avec les 4 langues remplies
+    (d / "Dialogues.csv").write_text(nl.join([
+        entete,
+        'fa_app_npc,Workshop console,Werkstatt-Konsole,Console d atelier,'
+        ',,,,,Консоль мастерской,,,,,,,,,,',
+        'fa_absente,Texte EN,Texte DE,Texte FR,,,,,,Текст,,,,,,,,,,',
+        'fc_incomplete,Other EN,Other DE,Other FR,,,,,,Другой,,,,,,,,,,',
+    ]), encoding="utf-8")
+    assert scan_dialogues_localisation(root) == []
+    issues = [i for i in _check_hygiene(root) if "Dialogues.csv" in i.path]
+    assert issues == []
+
+
+def test_dialogue_option_cap_is_flagged(tmp_path):
+    """Vecu 12/12 : le menu de dialogue n'affiche que les 12 premieres options ;
+    la 13e (prime des archives) n'est jamais apparue, sans erreur. Seuls les
+    dialogues prefixes Frontier sont controles (le PDA vanille en a un a 17)."""
+    from core.config_hygiene import scan_dialogue_option_cap
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    d = root / "Content" / "Configuration"
+    d.mkdir(parents=True)
+    nl = chr(10)
+
+    def dlg(nom, n):
+        l = [f"{{ +Dialogue Name: {nom}", '  Output: "x"']
+        l += [f'  Option_{i}: "choix {i}"' for i in range(1, n + 1)]
+        return l + ["}"]
+
+    sain = dlg("Frontier_Menu", 12)                 # au seuil : rien
+    vanilla = dlg("FM_Vanille", 17)                  # hors prefixe : ignore
+    lourd = dlg("Frontier_Trop", 13)                 # une de trop
+    (d / "Dialogues.ecf").write_text(
+        nl.join(sain + vanilla + lourd), encoding="utf-8")
+    r = scan_dialogue_option_cap(root)
+    assert [(x[2], x[3]) for x in r] == [("Frontier_Trop", 13)]
+    issues = [i for i in _check_hygiene(root) if "12 premiere" in i.message]
+    assert (len(issues), issues[0].severity, bool(issues[0].fix)) == (
+        1, "warning", True)
+
+
+def test_status_effect_references_manquantes(tmp_path):
+    """Vecu 13/12 (serums de combat) : un Buff consomme, une cure Debuff
+    ou une reference interne (OnExpired, Mutex, Actions: buff()) qui ne
+    designe pas un bloc { StatusEffect Name: ... } est ignore
+    silencieusement — le buff ne s'applique jamais, sans erreur au log."""
+    from core.config_hygiene import scan_status_effect_references
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    d = root / "Content" / "Configuration"
+    d.mkdir(parents=True)
+    nl = chr(10)
+    effets = nl.join([
+        "{ StatusEffect Name: Fire",
+        "  Duration: 3",
+        "  OnExpired: \"Fantome\"",
+        "}",
+        "{ StatusEffect Name: PoisonFood",
+        "  Duration: 10",
+        "}"])
+    items = nl.join([
+        "{ +Item Id: 1, Name: TestSoin, Ref: FoodTemplate",
+        "  { Child 0",
+        "    Class: Eat",
+        "    Buff: \"Fire\"",
+        "    Debuff: PoisonFood, display: EffectiveAgainst",
+        "  }",
+        "}",
+        "{ +Item Id: 2, Name: TestCasse, Ref: FoodTemplate",
+        "  { Child 0",
+        "    Class: Eat",
+        "    Buff: \"Frontier_Inexistant\"",
+        "  }",
+        "}"])
+
+    # cas fautif : Buff inexistant + OnExpired inexistant
+    (d / "StatusEffects.ecf").write_text(effets, encoding="utf-8")
+    (d / "ItemsConfig.ecf").write_text(items, encoding="utf-8")
+    r = scan_status_effect_references(root)
+    assert [(x[0], x[2], x[3]) for x in r] == [
+        ("ItemsConfig.ecf", "Frontier_Inexistant", "Buff"),
+        ("StatusEffects.ecf", "Fantome", "OnExpired")]
+    issues = [i for i in _check_hygiene(root)
+              if "status effect inexistant" in i.message]
+    assert (len(issues), issues[0].severity, bool(issues[0].fix)) == (
+        1, "warning", True)
+
+    # cas sain : toutes les references pointent un effet defini
+    (d / "StatusEffects.ecf").write_text(
+        nl.join(l for l in effets.split(nl) if "OnExpired" not in l),
+        encoding="utf-8")
+    (d / "ItemsConfig.ecf").write_text(
+        items.replace('Buff: "Frontier_Inexistant"', 'Buff: "Fire"'),
+        encoding="utf-8")
+    assert scan_status_effect_references(root) == []
+    assert [i for i in _check_hygiene(root)
+            if "status effect inexistant" in i.message] == []
+
+
+def test_status_effect_modify_contract(tmp_path):
+    """Vecu 13/12 (serums, crash au lancement) : l'en-tete documente de
+    StatusEffects.ecf nomme la cle « MaxModify » qui n'existe pas cote
+    moteur — le resolveur jette « Modify must have a ModifyMaxValue or
+    Value property! », avorte la lecture du fichier et tous les effets
+    definis APRES le bloc fautif deviennent « Unknown temp effect ». La
+    vraie cle est ModifyMaxValue (enum Flat|Factor, la doc dit Float)."""
+    from core.config_hygiene import scan_status_effect_modify_contract
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    d = root / "Content" / "Configuration"
+    d.mkdir(parents=True)
+    nl = chr(10)
+    effets = nl.join([
+        "{ StatusEffect Name: Fire",
+        "  Duration: 3",
+        "}",
+        "{ StatusEffect Name: Frontier_SerumCombat",
+        "  Duration: 900",
+        "  { Child Modify0",
+        "    Stat: \"health\"",
+        "    MaxModify: 1.25",
+        "    NumberOperationType: Factor",
+        "  }",
+        "}",
+        "{ StatusEffect Name: Frontier_SerumRegen",
+        "  Duration: 901",
+        "  { Child Modify0",
+        "    Stat: \"health\"",
+        "    Amount: 1",
+        "    Rate: 1",
+        "  }",
+        "}",
+        "{ StatusEffect Name: Frontier_SerumVitesse",
+        "  Duration: 900",
+        "  { Child Modify0",
+        "    Stat: \"speedmodifier\"",
+        "    SetValue: \"1.5\"",
+        "    Type: speedmodifier",
+        "  }",
+        "}"])
+
+    # cas fautif : le child MaxModify fait avorter la lecture
+    (d / "StatusEffects.ecf").write_text(effets, encoding="utf-8")
+    r = scan_status_effect_modify_contract(root)
+    assert [(x[1], "MaxModify" in x[2]) for x in r] == [
+        ("Frontier_SerumCombat", True)]
+    issues = [i for i in _check_hygiene(root) if "ModifyMaxValue" in i.message
+              and "property" in i.message]
+    assert (len(issues), issues[0].severity, bool(issues[0].fix)) == (
+        1, "error", True)
+
+    # cas sain : la vraie cle ModifyMaxValue (+ Factor), Amount (regen),
+    # SetValue (vitesse)
+    (d / "StatusEffects.ecf").write_text(
+        effets.replace("MaxModify: 1.25", "ModifyMaxValue: 1.25"),
+        encoding="utf-8")
+    assert scan_status_effect_modify_contract(root) == []
+    assert [i for i in _check_hygiene(root) if "property" in i.message] == []
+
+
+def test_item_name_localisation_manquante(tmp_path):
+    """Vecu 13/12 : les 69 licences marchands affichaient leur cle brute
+    (« Frontier_Licence_X ») dans l'inventaire — la cle `...info` existait,
+    la cle du NOM non. Le jeu resout le nom de l'objet par sa cle dans
+    Extras/Localization.csv ; le fichier du scenario recouvre celui du jeu."""
+    from core.config_hygiene import scan_item_name_localisation
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    d = root / "Content" / "Configuration"
+    d.mkdir(parents=True)
+    nl = chr(10)
+    (d / "ItemsConfig.ecf").write_text(nl.join([
+        "{ +Item Id: 1, Name: VanillaGun, Ref: FoodTemplate",
+        "  ShowUser: Yes",
+        "}",
+        "{ +Item Id: 900, Name: Frontier_Licence_Forger, Ref: FoodTemplate",
+        "  ShowUser: Yes",
+        "  Info: Frontier_Licence_Forgerinfo, display: true",
+        "}",
+        "{ +Item Id: 901, Name: Frontier_AmmoCachee, Ref: FoodTemplate",
+        "  ShowUser: No",
+        "}"]), encoding="utf-8")
+    (root / "Extras").mkdir(parents=True, exist_ok=True)
+    (root / "Extras" / "Localization.csv").write_text(nl.join([
+        "KEY,English,Deutsch,Français,Italiano,Spanish,Portuguese (Euro),"
+        "Portuguese (Brazil),Polish,Russian,Japanese,Chinese (simplified),"
+        "Chinese (traditional),Korean,Turkish,Greek,Dutch,Vietnamese",
+        'Frontier_Licence_Forgerinfo,Licence of Forger,Lizenz,Lizenz,'
+        ',,,,,,,,,,,,,',
+    ]), encoding="utf-8")
+    vanille = tmp_path / "vanilla"
+    (vanille / "Configuration").mkdir(parents=True)
+    (vanille / "Configuration" / "ItemsConfig.ecf").write_text(
+        "{ +Item Id: 1, Name: VanillaGun, Ref: FoodTemplate" + nl + "}",
+        encoding="utf-8")
+
+    r = scan_item_name_localisation(root, str(vanille))
+    # seul l'item visible sans nom remonte ; l'item cache est ignore
+    assert [(x[2], x[3]) for x in r] == [("Frontier_Licence_Forger",
+                                          "absente")]
+    issues = [i for i in _check_hygiene(root, str(vanille))
+              if "sans nom localise" in i.message]
+    assert (len(issues), issues[0].severity, bool(issues[0].fix)) == (
+        1, "warning", True)
+
+    # cas sain : la cle de nom existe avec les 4 langues
+    (root / "Extras" / "Localization.csv").write_text(nl.join([
+        "KEY,English,Deutsch,Français,Italiano,Spanish,Portuguese (Euro),"
+        "Portuguese (Brazil),Polish,Russian,Japanese,Chinese (simplified),"
+        "Chinese (traditional),Korean,Turkish,Greek,Dutch,Vietnamese",
+        'Frontier_Licence_Forger,Trading licence,Lizenz,Licence,'
+        ',,,,,Лицензия,,,,,,,,',
+    ]), encoding="utf-8")
+    assert scan_item_name_localisation(root, str(vanille)) == []
+
+
+def test_bundle_prefab_with_missing_material_is_a_warning(tmp_path, monkeypatch):
+    """Vecu 13/12 : deux materiaux Unity construits sous le MEME NOM — le
+    second EFFACE le premier, deja reference par un prefab ; l'emplacement
+    reste vide et la piece ne se dessine pas (tige du ble des baies
+    hydroponiques). Ni le build Unity ni le jeu ne le disent : seule la
+    lecture du bundle livre le montre. Seuls les bundles DU SCENARIO sont
+    lus (models2 du jeu : 3,7 Go)."""
+    from core import unity_bundles
+    from core.config_hygiene import scan_bundle_prefab_materials
+    from core.launch_check import _check_hygiene
+
+    root = _ecf_scenario(tmp_path)
+    conf = root / "Content" / "Configuration"
+    bundles = root / "SharedData" / "Content" / "Bundles"
+    bundles.mkdir(parents=True)
+    (bundles / "mesmodeles").write_bytes(b"UnityFS")     # contenu : lecteur simule
+    (conf / "BlocksConfig.ecf").write_text(
+        "{ +Block Id: 700, Name: Cuve\n"
+        "  Model: @mesmodeles/Cuve\n"
+        "}\n"
+        "{ +Block Id: 701, Name: CuveMure\n"
+        "  Model: @mesmodeles/CuveMure\n"
+        "}\n"
+        "{ +Block Id: 702, Name: CuveVide\n"
+        "  Model: @models2/Entities/Vide\n"            # bundle du JEU : jamais ouvert
+        "}\n", encoding="utf-8")
+    monkeypatch.setattr(unity_bundles, "unitypy_available", lambda: True)
+    lus = {}
+
+    def lecture(bundle, prefabs):
+        lus.update(prefabs=prefabs)
+        return {"Cuve": 0, "CuveMure": 2}
+
+    monkeypatch.setattr(unity_bundles, "materiaux_manquants", lecture)
+    assert scan_bundle_prefab_materials(root) == [
+        ("CuveMure", 4, "prefab CuveMure : 2 materiau(s) absent(s)")]
+    assert lus["prefabs"] == {"Cuve", "CuveMure"}
+    fautifs = [i for i in _check_hygiene(root) if "materiau absent" in i.message]
+    assert len(fautifs) == 1 and fautifs[0].severity == "warning"
+    assert "CuveMure" in fautifs[0].message and fautifs[0].fix
+
+    # cas sain ; puis dependance optionnelle absente : le scan ne rend rien
+    monkeypatch.setattr(unity_bundles, "materiaux_manquants",
+                        lambda bundle, prefabs: {"Cuve": 0, "CuveMure": 0})
+    assert scan_bundle_prefab_materials(root) == []
+    assert not [i for i in _check_hygiene(root) if "materiau absent" in i.message]
+    monkeypatch.setattr(unity_bundles, "unitypy_available", lambda: False)
+    assert scan_bundle_prefab_materials(root) == []
+
+
+def test_cristaux_semis_non_craftables(tmp_path):
+    """Vecu 14/12 (baies hydroponiques Frontier) : les graines de cristal
+    orange et droite se plantaient sur un plot pour 1-2 minerais — inutile
+    et un contournement de la baie pentaxid. Leur recette est CONSERVEE
+    mais neutralisee (`Target: ""`, exactement le choix de RE2 sur ces
+    deux graines) ; le controle verifie qu'elles le restent : une retouche
+    perdue les rendrait recraftables au constructeur sans bruit."""
+    from core.config_hygiene import scan_cristaux_semis
+    from core.launch_check import _check_hygiene
+
+    root = _ecf_scenario(tmp_path)
+    conf = root / "Content" / "Configuration"
+
+    def ecrire(cible_orange):
+        (conf / "Templates.ecf").write_text(
+            '{ +Template Name: CrystalsPyramidBlueStage1\n'
+            '  Target: "FoodP"\n'
+            '  { Child Inputs\n'
+            '    PentaxidElement: 25\n'
+            '  }\n'
+            '}\n'
+            '{ +Template Name: CrystalsPyramidOrangeStage1\n'
+            f'  Target: {cible_orange}\n'
+            '  { Child Inputs\n'
+            '    PentaxidElement: 45\n'
+            '  }\n'
+            '}\n'
+            '{ +Template Name: AutreTemplate\n'
+            '  Target: FoodP\n'
+            '}\n', encoding="utf-8")
+
+    # cas sain : recette conservee, Target vide partout
+    ecrire('""')
+    assert scan_cristaux_semis(root) == []
+    assert not [i for i in _check_hygiene(root) if "cristal" in i.message]
+
+    # une graine redevenue craftable : avertissement qui la nomme
+    ecrire('"FoodP"')
+    assert scan_cristaux_semis(root) == [
+        ("CrystalsPyramidOrangeStage1", 7, 'Target: "FoodP"')]
+    fautifs = [i for i in _check_hygiene(root) if "cristal" in i.message]
+    assert len(fautifs) == 1 and fautifs[0].severity == "warning"
+    assert "CrystalsPyramidOrangeStage1" in fautifs[0].message and fautifs[0].fix
+
+    # scenario sans Templates.ecf : rien
+    (conf / "Templates.ecf").unlink()
+    assert scan_cristaux_semis(root) == []
+

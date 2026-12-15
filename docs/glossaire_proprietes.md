@@ -871,7 +871,7 @@ documente une fois sous leur forme familiale.
 | CanPlayersSpawnOn / PlayerStart | Point de spawn joueur autorisé. |
 | AllowPlacingAt | Contrainte de placement. |
 | CheckObstructed / AboveTerrainCheck / Voxelize / OccupySizeInBlocks | Contrôles de pose (obstruction, au-dessus du terrain, voxélisation, taille occupée). |
-| SizeInBlocks / SizeInBlocksLocked / BlockSizeScale | Taille en blocs (et verrouillage d'échelle). |
+| SizeInBlocks / SizeInBlocksLocked / BlockSizeScale | Taille en blocs (et verrouillage d'échelle). `SizeInBlocks` se lit **X,Y,Z** : `"3,1,3"` = 3×3 au sol et 1 de haut, `"3,3,1"` = 3 de haut (voir `limites_moteur.md`). |
 | SymType | Symétrie (None, Mirror, Rotate...). |
 | Collide | Collision activée. |
 | Transparent / Turbidity / TurbidityColor / WaterColor / Specular | Rendu vitre/eau (transparence, turbidité, couleur d'eau, spéculaire). |
@@ -907,7 +907,7 @@ documente une fois sous leur forme familiale.
 | FuelAccept / FuelCapacity / FuelValue / WarpAccept / O2Accept / O2Capacity / O2Value / ConsumeFuelO2 | Carburants/gaz acceptés et capacités (hydrogène, pentaxid, O2). |
 | ItemsPerHour / ItemStorageLimit / ItemPerAU / VolumeCapacity / MaxVolumeCapacity | Génération/stockage d'items (mining, O2, stockage). |
 | AutoMinerFactor / AutoMinerCore / MiningEnabled | Automineurs. |
-| CropType / CropYield / GrowthRate / GrowthTimeInfo / FertileLevel / fertile_level / IsPlant / DontDecayFood / FoodDecayTime / FoodDecayedItem | Agriculture et périssables. |
+| CropType / CropYield / GrowthRate / GrowthTimeInfo / FertileLevel / fertile_level / IsPlant / DontDecayFood / FoodDecayTime / FoodDecayedItem | Agriculture et périssables. **`GrowthRate` = minutes PAR STADE** (une culture à un seul stade porte tout son cycle dans cette clé) ; `GrowthTimeInfo` = somme des `GrowthRate` de la chaîne, affichage seulement. |
 | OnDeath / OnHarvest / ParticleName / ParticleOnDeath / ParticleOffset / DecoParticle / SpawnParticle / SpawnParticleNodeName / SpawnSfx / DestroyBlock | Effets et harvest à la destruction. |
 | OnHarvest (drops) / DropOnDestroy_N / DropInventoryEntity / DropInventoryItem / LootList / LootListOnDeath | Loot (listes). |
 | SfxActivate / SfxBuffActivate / Sound / SoundOpen / SoundClose / SoundRotate | Sons. |

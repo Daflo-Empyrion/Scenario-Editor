@@ -146,7 +146,7 @@ def test_apps_premiere_passe(scenario):
     assert "nmec.StartsWith('AFFICHAGE_')" in dlg
     assert 'nmec.Substring(10)' in dlg
     # sonde par nom saisi (Input du state + InputResultAsString)
-    assert 'Input: "Nom du container a sonder :"' in dlg
+    assert 'Input: fa_app_input_sonder' in dlg
     assert 'Frontier_SonderNom' in dlg and 'InputResultAsString()' in dlg
     # tri multi-coffres par prefixe + prefixe configurable en jeu
     assert 'GetAllCustomDeviceNames' in dlg and 'Array.Sort(tous)' in dlg
@@ -209,11 +209,12 @@ def test_transfert_rapide_trs(scenario):
     assert j >= 0
     saisie = dlg[j:dlg.find('\n{ +Dialogue Name:', j)]
     # le tiret est l'exemple affiche (1 seule touche) ; 1>3 reste accepte
-    assert 'VALIDER un transfert (1-3)' in noeud
-    assert 'Input: "SOURCE-DESTINATION (ex. 1-3) :"' in saisie
-    assert '1>3 marche aussi' in saisie
+    assert 'fa_app_opt_valider_t' in noeud
+    assert 'Input: fa_app_input_rapide' in saisie
+    assert '1>3 marche aussi' in _read(scenario,
+                                       'Content/Configuration/Dialogues.csv')
     assert "Frontier_LogTools('TR: format 1-3 attendu')" in noeud
-    assert 'Tapez SOURCE-DESTINATION (ex. 1-3) puis VALIDER' in noeud
+    assert 'fa_app_rapide_out' in noeud and 'fa_app_opt_valider' in noeud
     # la derniere entree survit au redemarrage (demande Daflo 09/12) :
     # variable dbplayer_string (relue a l'ouverture de la console) +
     # SetGlobalVar a chaque entree validee ; REFAIRE la rejoue
@@ -319,7 +320,7 @@ def test_appro_auto_et_aide_avec_patientez(scenario):
     assert 'Frontier_AutoStop' in dlg
     # state d'ouverture : message d'attente + Functions OpenHtmlWindow
     assert 'Frontier_AppAtelier_AideOuverture' in dlg
-    assert 'patientez quelques secondes' in dlg
+    assert 'Output: fa_app_aide_out' in dlg
     # Functions = declaration ; Execute (state) = declencheur d'entree
     assert 'Functions: "void Frontier_AideOuvrir' in dlg
     assert 'Execute: "Frontier_AideOuvrir();"' in dlg
@@ -333,7 +334,7 @@ def test_aide_commerce_generee(scenario):
     # hub T1 (le T2 n'existe que si AncientRelics est declare : relic_ok) ;
     # numerotation contigue : l'aide est en 3 sur T1, en 4 sur T2
     assert 'OptionNext_3: Frontier_THub_aide\n' in dlg
-    assert 'patientez quelques secondes' in dlg
+    assert 'Output: fc_com_aide_out2' in dlg
     html = (scenario / 'SharedData' / 'Console_Commerce_Aide.html'
             ).read_text(encoding='utf-8')
     assert 'VENTE' in html and 'licence' in html.lower()
@@ -745,9 +746,9 @@ def test_appro_coffre_unique_memorise(scenario):
     assert 'Frontier_AppAtelier_ApproMem' in dlg
     # deux voies : TOUS les coffres d'un coup (un par constructeur)
     # et un seul par nom
-    assert 'MEMORISER TOUS les coffres APPRO' in dlg
+    assert 'fa_app_opt_mem_tous' in dlg
     assert 'Frontier_ApprMemoriserTout()' in dlg
-    assert 'MEMORISER UN coffre APPRO' in dlg
+    assert 'fa_app_opt_mem_un' in dlg
     assert 'Frontier_ApprMemoriser()' in dlg
     # remplissage factorise : un seul chemin pour les deux modes
     assert 'int Frontier_ApproUn(IContainer dsta, int cid, int qty' in dlg
@@ -816,8 +817,8 @@ def test_appro_auto_options_presentes(scenario):
     dlg = _read(scenario, 'Content/Configuration/Dialogues.ecf')
     i = dlg.index('{ +Dialogue Name: Frontier_AppAtelier_Appro\n')
     noeud = dlg[i:dlg.index('{ +Dialogue Name:', i + 10)]
-    assert 'DEMARRER l auto' in noeud and 'Frontier_AutoMarche()' in noeud
-    assert 'ARRETER l auto' in noeud and 'Frontier_AutoStop()' in noeud
+    assert 'fa_app_opt_demarrer' in noeud and 'Frontier_AutoMarche()' in noeud
+    assert 'fa_app_opt_arreter' in noeud and 'Frontier_AutoStop()' in noeud
     # numerotation contigue des options
     nums = [int(x) for x in re.findall(r'^  Option_(\d+):', noeud, re.M)]
     assert nums == list(range(1, len(nums) + 1)), nums
@@ -986,9 +987,32 @@ def test_outils_rapides_console_et_aide(scenario):
     assert 'OptionExecute_1: "Frontier_ToutRafraichir()"' in dlg
     assert 'void Frontier_AutoEcransTick()' in dlg
     assert 'CallLater(10.0f, Frontier_AutoEcransTick)' in dlg
-    assert 'OptionExecute_11: "Frontier_AutoEcrans()"' in dlg
-    assert 'OptionExecute_12: "Frontier_AutoStopEcrans()"' in dlg
-    assert 'OptionNext_13: End' in dlg
+    assert 'OptionExecute_8: "Frontier_AutoEcrans()"' in dlg
+    # le menu n'affiche que 12 options : AUTO/STOP ont migre dans OUTILS et
+    # le hub tient en 11 entrees, Quitter compris
+    assert 'Option_11: fa_app_opt_quitter' in dlg
+    assert 'Option_12:' not in dlg.split('Frontier_AppAtelier_Outils')[0]
+    # prime des archives (12/12) : 1 Md verse une seule fois, Badge ou
+    # Memorial en inventaire, rien n'est consomme ; pas de MoneyCard (son
+    # plafond de pile empeche 1 Md) et le PDA ne sait que InventoryOp
+    assert 'Option_7: fa_app_opt_prime' in dlg
+    # ligne TOUJOURS visible : un OptionIf faux masque l'option sans trace
+    # (vecu 12/12, premiere version invisible malgre le Badge en poche). Les
+    # trois tests sont dans l'Execute, qui les trace au log.
+    # la prime vit dans OUTILS RAPIDES (le hub est plein) : entree + etat,
+    # versement garde par Frontier_Prime et par la presence du Badge/Memorial
+    assert 'Option_7: fa_app_opt_prime' in dlg
+    assert 'OptionNext_7: Frontier_AppAtelier_Prime' in dlg
+    assert 'Frontier_Prime <= 0 && (HasItem(' in dlg
+    assert "Player.Credit += 100000000; Frontier_Prime = 1;" in dlg
+    assert dlg.count('{ +Dialogue Name: Frontier_AppAtelier_Prime') == 1
+    # aide : barre de langues (FR toujours, les traductions quand dispo)
+    aide_html = (scenario / 'SharedData' / 'Console_Aide.html').read_text(
+        encoding='utf-8')
+    assert 'class="langues"' in aide_html
+    assert '<b>Français</b>' in aide_html
+    assert '{ +Dialogue Name: Frontier_AppAtelier_Prime' in dlg
+    assert dlg.count('Variable_5: "Frontier_Prime"') == 1
     # un reservoir absent rend null (NRE vecu 09/12 dans les stats
     # appelees par RAFRAICHIR TOUS/AUTO : vaisseau amarre sans reservoir)
     # -> tout acces passe par le lecteur garde Frontier_TxtTank
@@ -1051,8 +1075,8 @@ def test_decon_noeud_console_et_aide(scenario):
     deb = dlg.index('{ +Dialogue Name: Frontier_AppAtelier_Decon')
     fin = dlg.find('{ +Dialogue Name:', deb + 10)
     node = dlg[deb:fin if fin >= 0 else len(dlg)]
-    assert 'DEMONTER en BLOCS' in node and 'Frontier_DeconBlocs()' in node
-    assert 'DEMONTER en RESSOURCES' in node and \
+    assert 'fa_app_opt_decon_blocs' in node and 'Frontier_DeconBlocs()' in node
+    assert 'fa_app_opt_decon_ress' in node and \
         'Frontier_DeconRessources()' in node
     # cible + conteneurs + mecanique de retrait
     assert "GetDevicePositions('DEMANTELER')" in dlg

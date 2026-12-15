@@ -141,7 +141,7 @@ def test_regen_premiere_passe(scenario):
     dlg = _read(scenario, 'Content/Configuration/Dialogues.ecf')
     # prix : mf=1.15 * 100 = 115 cr ; le T1 cap au hub declare 5 variables
     # prix T1 = base x1.60 (palier economique, demande 18/11)
-    assert 'Bandages — 184 cr' in dlg
+    assert 'Bandages — 184 cr' in _read(scenario, 'Content/Configuration/Dialogues.csv')
     assert 'Frontier_TraderHub' in dlg
     assert 'Variable_5: "Frontier_Restock", param1: dbplayer_int' in dlg
     # bloc : Id 136 libre
@@ -182,16 +182,17 @@ def test_regenerated_dialogue_graph(scenario):
     # par item, d'ou le gel de plusieurs secondes a la premiere ouverture)
     # la SAISIE est portee par le noeud enfant Tqi, jamais par Tq : un
     # Input sur Tq s'appliquait aussi a xMAX (vecu 17/11)
-    assert 'Frontier_Tqi' in dlg and 'Input: "Quantité :"' in dlg
-    assert 'VALIDER la quantité' in dlg and 'InputResultAsInt()' in dlg
-    # montant de la derniere operation affiche (Output = methode C#
-    # interpolee) et bouton retour au hub sur chaque page objet
-    assert '{Frontier_DA}' in dlg and '{Frontier_DV}' in dlg
-    assert 'Retour au hub' in dlg
-    # FACTURE : montant RECU + tableau pagine sur 3 pages
-    assert 'FACTURE FRONTIER</b> — {Frontier_DV2} cr' in dlg
-    assert 'MARCHAND' in dlg and 'QTE' in dlg and 'TOTAL VENTES' in dlg
-    assert 'TOTAL VENTES : {Frontier_DV2} cr' in dlg
+    assert 'Frontier_Tqi' in dlg and 'Input: fc_com_input_qte' in dlg
+    assert 'fc_com_valider_qte' in dlg and 'InputResultAsInt()' in dlg
+    # montant de la derniere operation affiche (Output = cle dont la
+    # valeur CSV interpole la methode C#) et retour au hub par cle
+    csv = _read(scenario, 'Content/Configuration/Dialogues.csv')
+    assert '{Frontier_DA' in csv and '{Frontier_DV' in csv
+    assert 'fc_com_retour_hub' in dlg
+    # FACTURE : montant RECU + tableau pagine sur 3 pages (textes dans le
+    # CSV, gabarits com_invoice_*)
+    assert 'FACTURE FRONTIER' in csv and 'TOTAL VENTES' in csv
+    assert 'fc_com_invoice_p1' in dlg and 'fc_com_invoice_pn' in dlg
     # facture : 6 pages de 10 lignes, pagination par NŒUDS (les balises
     # @p9 de la doc ne font rien en 1.20.1 : police reduite au lieu de
     # paginer, vecu 18/11)
@@ -211,9 +212,9 @@ def test_regenerated_dialogue_graph(scenario):
     # l'ancien compteur global (jamais lu) a disparu
     assert 'Frontier_Ach_' not in dlg
     assert '×25' not in dlg and '×1000' not in dlg
-    assert dlg.count('×MAX — stock, budget et crédit') == 6   # achat (3 arbres)
+    assert dlg.count('fc_com_xmax_buy') == 6                 # achat (3 arbres)
     # la vente est desormais bornee par le budget du cycle (18/11)
-    assert dlg.count('×MAX — stock et budget') == 6          # vente
+    assert dlg.count('fc_com_xmax_sell') == 6                # vente
     assert dlg.count('int maxb = (500000 - Frontier_Spent)') >= 4
     # stock = colonne « stock » du TraderNPCConfig pour l'achat, 5e champ
     # (stock max d'achat) pour la vente ; compteurs remis a plein au reappro
@@ -226,7 +227,7 @@ def test_regenerated_dialogue_graph(scenario):
                     dlg, re.S).group(1)
     nums = sorted(int(x) for x in re.findall(r'  Option_(\d+):', hub))
     assert nums == list(range(1, len(nums) + 1))
-    assert 'AIDE (guide de la console)' in hub
+    assert 'fc_com_opt_aide_guide' in hub
     # aucune option au-dela de 12 (limite d'affichage UI)
     cur, worst = None, 0
     for ln in dlg.splitlines():
@@ -250,7 +251,7 @@ def test_edition_manuelle_trader_preservee_et_repercutee(scenario):
     assert report['stock'] == 0           # licence deja inseree
     dlg = _read(scenario, 'Content/Configuration/Dialogues.ecf')
     # prix absolu 200 respecte a la regen
-    assert 'Bandages — 320 cr' in dlg
+    assert 'Bandages — 320 cr' in _read(scenario, 'Content/Configuration/Dialogues.csv')
 
 
 def test_consoles_commercantes_modele_et_couleurs(scenario):
@@ -347,7 +348,10 @@ def test_stock_dispo_une_seule_fonction(scenario):
         encoding='utf-8')
     assert dlg.count('int Frontier_Dispo(int t, int i, int smax)') == 3
     assert not re.search(r'Frontier_Dispo\w*_\w+_\d+\(\)', dlg)
-    assert re.search(r'Disponible : \{Frontier_Dispo\(\d+, \d+, \d+\)\}', dlg)
+    # l'expression de disponibilite vit desormais dans la valeur CSV du
+    # gabarit com_item_out_* (les Outputs de l'ECF sont des cles)
+    csv = _read(scenario, 'Content/Configuration/Dialogues.csv')
+    assert re.search(r'Disponible : \{Frontier_Dispo\(\d+, \d+, \d+\)\}', csv)
 
 
 def test_consoles_techtree_valide(scenario):
@@ -380,6 +384,7 @@ def test_marchand_prive_verrouille_par_reputation():
         ['Marchand X'], cat, 1000, 5000, 3600, items_connus={item0}))
     assert re.search(r'OptionIf_\d+: "GetReputation\(Faction\.UCH\) >= '
                      rf'{PRIVE_REP}"', dlg)
+    # _build_dialogues est pre-passe de localisation : textes francais bruts
     assert 'Marchand privé UCH (Honoré)' in dlg
     assert f"it = '{item0}'; nb = {qte0}; px = {prix0};" in dlg
     assert 'Frontier_Prive(1)' in dlg

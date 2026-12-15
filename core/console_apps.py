@@ -108,6 +108,29 @@ LOCS_ATELIER = (
      "Console d'atelier compacte. Même arbre de dialogue que la console "
      "principale : mémoire et réglages partagés."),
 )
+# DE/RU des memes cles (la regle d'or : une cle Localization.csv = 4 langues)
+LOCS_DE_RU = {
+    'Frontier_Console_Atelier':
+        ('Frontier-Werkstatt-Konsole', 'Консоль мастерской Frontier'),
+    'bkiFrontier_Console_Atelier':
+        ('Werkstatt-Konsole : zeigen Sie Ihre Truhen auf LCD-Bildschirmen '
+         '(AFFICHAGE + SONDE), sortieren Sie Ihre Truhen (TRI), versorgen '
+         'Sie die Fabrikatoren (APPRO), zerlegen Sie eine markierte '
+         'Struktur in DECON-Truhen, Schnellwerkzeuge (Transfer, Stats, '
+         'Radar, Lichter, Leeren).',
+         'Консоль мастерской : выводите свои сундуки на LCD-экраны '
+         '(AFFICHAGE + SONDE), сортируйте сундуки (TRI), снабжайте '
+         'фабрикаторы (APPRO), разбирайте отмеченную структуру в сундуки '
+         'DECON, быстрые инструменты (перенос, статистика, радар, свет, '
+         'очистка).'),
+    'Frontier_Console_Atelier_Petite':
+        ('Kompakte Werkstatt-Konsole', 'Компактная консоль мастерской'),
+    'bkiFrontier_Console_Atelier_Petite':
+        ('Kompakte Werkstatt-Konsole. Gleicher Dialogbaum wie die '
+         'Hauptkonsole : gemeinsames Gedächtnis und Einstellungen.',
+         'Компактная консоль мастерской. То же дерево диалога, что и у '
+         'главной консоли : общая память и настройки.'),
+}
 # description de chaque sous-categorie, pour la fenetre d'aide HTML
 CATS_AIDE = {
     'Minerais': 'Minerais et ressources brutes (IronOre, CobaltOre, WoodLogs, '
@@ -187,20 +210,35 @@ TEMPLATE = """{{ +Template Name: {name}
 }}"""
 
 
-def _aide_html(idf_par_cat: dict) -> str:
+def _aide_html(idf_par_cat: dict, lang: str = "FR") -> str:
     """Fenetre d'aide (panneau HtmlContent du jeu) : TOUTES les possibilites
     du tri et de l'appro, les pieges de nommage, et la liste exacte des
     containers avec le nombre d'items de chaque sous-categorie. Autonome
-    (CSS inline, aucun asset externe)."""
+    (CSS inline, aucun asset externe).
+
+    `lang` : FR (source) ou un code de `core.aide_i18n` ; un bloc sans
+    traduction reste en francais, la page n'est jamais cassee."""
     lignes = '\n'.join(
         f'<tr><td class="n"><code>{TRI_NAME}_{c}</code></td>'
         f'<td>{CATS_AIDE.get(c, "")}</td>'
         f'<td class="c">{idf_par_cat.get(c, 0)}</td></tr>' for c in CATS)
-    return f"""<!DOCTYPE html>
-<html lang="fr"><head><meta charset="utf-8"><title>Console d'atelier</title>
+    page = f"""<!DOCTYPE html>
+<html lang="{lang.lower()}"><head><meta charset="utf-8"><title>Console d'atelier</title>
 <style>
  body {{ font-family: Segoe UI, Arial, sans-serif; background:#12181d;
         color:#dde6ee; margin:0; padding:18px 22px; font-size:14px; }}
+ .langues {{ text-align:right; margin:0 0 14px; }}
+ .langues a, .langues b {{ display:inline-block; padding:3px 12px;
+        margin-left:6px; border-radius:4px; font-size:13px;
+        text-decoration:none; color:#8fd0ff;
+        background:linear-gradient(#2e3d4a,#1b242c);
+        border:1px solid #3a4a58;
+        box-shadow:0 2px 0 #0e161e, inset 0 1px 0 #405362; }}
+ .langues a:hover {{ background:linear-gradient(#38495a,#202c38); }}
+ .langues a:active {{ transform:translateY(1px);
+        box-shadow:0 1px 0 #0e161e; }}
+ .langues b {{ background:#141d26; border-color:#2c3945; color:#ffd479;
+        box-shadow:none; }}
  h1 {{ font-size:20px; color:#8fd0ff; margin:0 0 4px; }}
  h2 {{ font-size:15px; color:#ffd479; margin:18px 0 6px;
        border-bottom:1px solid #2b3a46; padding-bottom:3px; }}
@@ -659,6 +697,24 @@ n'existe pas déjà dans un autre groupe de blocs de la base.
 (<code>{TRI_NAME}_Armures_A</code>) est parfaitement valide : il ne
 recevra rien automatiquement, mais APPRENDRE le remplira.</p>
 </body></html>"""
+
+    from core import aide_i18n
+    from core import dialogues_i18n
+
+    def bouton(lg: str) -> str:
+        # langue courante = pastille (b) ; le FR pointe vers la page de base
+        if lg == lang:
+            return f'<b>{aide_i18n.NOMS[lg]}</b>'
+        cible = "Console_Aide.html" if lg == "FR" else \
+            f"Console_Aide_{lg}.html"
+        return f'<a href="{cible}">{aide_i18n.NOMS[lg]}</a>'
+
+    barre = " \u00b7 ".join(bouton(lg)
+                            for lg in ("FR",) + tuple(aide_i18n.dispo()))
+    insert = '<body>\n<div class="langues">' + barre + "</div>"
+    page = page.replace("<body>", insert, 1)
+    return dialogues_i18n.traduire_labels(
+        aide_i18n.traduire_page(page, lang), lang)
 
 
 def _merge_blocks(blocks_text: str) -> tuple:
@@ -1147,7 +1203,10 @@ def _vars_memoire() -> str:
             # partie) : Frontier_TrsDer = "1-3", Frontier_TransDer =
             # "TR_1>@MonCV:TR_1"
             '  Variable_3: "Frontier_TrsDer", param1: dbplayer_string\n'
-            '  Variable_4: "Frontier_TransDer", param1: dbplayer_string\n')
+            '  Variable_4: "Frontier_TransDer", param1: dbplayer_string\n'
+            # prime des archives (quete des 22 artefacts) : 0 = a verser,
+            # 1 = versee. Une seule declaration dans tout l'arbre.
+            '  Variable_5: "Frontier_Prime", param1: dbplayer_int\n')
 
 
 def _fonc_memoire() -> str:
@@ -2660,15 +2719,18 @@ def _arbre(info: dict, decon: dict) -> str:
            '  OptionNext_9: Frontier_AppAtelier_Decon\n'
            '  Option_10: "OUTILS RAPIDES (transfert, stats, radar)"\n'
            '  OptionNext_10: Frontier_AppAtelier_Outils\n'
-           '  Option_11: "AUTO écrans (10 s)"\n'
-           '  OptionExecute_11: "Frontier_AutoEcrans()"\n'
-           '  OptionNext_11: Frontier_AppAtelier\n'
-           '  Option_12: "STOP AUTO écrans"\n'
-           '  OptionExecute_12: "Frontier_AutoStopEcrans()"\n'
-           '  OptionNext_12: Frontier_AppAtelier\n'
-           '  Option_13: "Quitter"\n'
-           '  OptionNext_13: End\n'
+           # Le menu du jeu n'affiche que 12 options (vecu 12/12 : tout ce qui
+           # suit la 12e n'apparait jamais, sans erreur). Le hub tient donc en
+           # 12 entrees AFFICHEES, Quitter compris ; AUTO / STOP AUTO ont
+           # migre dans OUTILS RAPIDES, et une entree de plus irait aussi
+           # dans un sous-menu.
+           '  Option_11: "Quitter"\n'
+           '  OptionNext_11: End\n'
            '}\n'
+           # ---------------------------------------------------------------
+           # Le bloc Frontier_AppAtelier_Prime est defini plus bas, apres le
+           # sous-menu OUTILS RAPIDES (c'est la que l'option d'entree vit :
+           # le hub est deja plein a 13 options, le menu n'en affiche que 12).
            '{ +Dialogue Name: Frontier_AppAtelier_Apprendre\n'
            '  NPCName: "Console d\'atelier"\n'
            '  Output: "Apprentissage : rangez les objets dans les bons '
@@ -2795,8 +2857,35 @@ def _arbre(info: dict, decon: dict) -> str:
            # l'OptionExecute de l'option D'ENTREE, lui est garanti.
            '  OptionExecute_6: "Frontier_TrsRapLister()"\n'
            '  OptionNext_6: Frontier_AppAtelier_TrsRap\n'
-           '  Option_7: "Retour"\n'
-           '  OptionNext_7: Frontier_AppAtelier\n'
+           '  Option_7: "PRIME DES ARCHIVES (100 000 000 cr)"\n'
+           '  OptionNext_7: Frontier_AppAtelier_Prime\n'
+           # AUTO / STOP AUTO ont migre ici : le hub doit tenir en 12 options
+           # affichees, Quitter compris (menu du jeu)
+           '  Option_8: "AUTO écrans (10 s)"\n'
+           '  OptionExecute_8: "Frontier_AutoEcrans()"\n'
+           '  OptionNext_8: Frontier_AppAtelier_Outils\n'
+           '  Option_9: "STOP AUTO écrans"\n'
+           '  OptionExecute_9: "Frontier_AutoStopEcrans()"\n'
+           '  OptionNext_9: Frontier_AppAtelier_Outils\n'
+           '  Option_10: "Retour"\n'
+           '  OptionNext_10: Frontier_AppAtelier\n'
+           '}\n'
+           # ---------------------------------------------------------------
+           # PRIME DES ARCHIVES (100 M, une seule fois). Placee ICI et non dans
+           # le hub : le menu n'affiche que 12 options (vecu 12/12), et le hub
+           # en a deja 13. Sous-menu OUTILS RAPIDES = 6 entrees + celle-ci.
+           # Le Badge (ou le Memorial) doit etre en poche et la prime pas
+           # encore versee ; rien n'est consomme.
+           '{ +Dialogue Name: Frontier_AppAtelier_Prime\n'
+           '  NPCName: "Console d\'atelier"\n'
+           '  Output: "Prime des archives : 100 000 000 crédits, versee UNE '
+           'seule fois par joueur, avec le Badge des archives ou le Memorial '
+           'de la Terre en inventaire. Rien n\'est consomme."\n'
+           "  Execute: \"if (Frontier_Prime <= 0 && (HasItem("
+           "'BadgeArchivesTerre', 1) || HasItem('MemorialTerre', 1))) { "
+           "Player.Credit += 100000000; Frontier_Prime = 1; }\"\n"
+           '  Option_1: "Retour"\n'
+           '  OptionNext_1: Frontier_AppAtelier_Outils\n'
            '}\n'
            '{ +Dialogue Name: Frontier_AppAtelier_Transfert\n'
            '  NPCName: "Console d\'atelier"\n'
@@ -2921,6 +3010,12 @@ def _write_dialogues(sc: Path, info: dict, decon: dict) -> None:
     else:
         nouveau = tete + '\n\n' + partie + '\n'
     _write(sc / 'Dialogues.ecf', nouveau)
+    # textes de dialogue -> cles localisees (Dialogues.csv porte les
+    # colonnes FR/EN/DE/RU ; les {expr} du jeu sont evalues apres) ;
+    # passe sur TOUT le fichier : elle couvre aussi les cles posees par
+    # une regen precedente et les textes statiques des traders
+    from core import dialogues_i18n
+    dialogues_i18n.fichier(sc / 'Dialogues.ecf', sc / 'Dialogues.csv')
 
 
 def _merge_loc_apps(loc_text: str) -> str:
@@ -2932,7 +3027,8 @@ def _merge_loc_apps(loc_text: str) -> str:
             if ln.split(',')[0].strip('"') not in propres
             and not ln.strip().startswith('# ===== Console atelier')]
     kept += ['', '# ===== Console atelier Frontier-FR =====']
-    kept += [_csv_row(k, en, fr) for k, en, fr in LOCS_ATELIER]
+    kept += [_csv_row(k, en, fr, *LOCS_DE_RU.get(k, ('', '')))
+             for k, en, fr in LOCS_ATELIER]
     return '\n'.join(kept) + '\n'
 
 
@@ -2967,6 +3063,11 @@ def regen_apps(scenario_root: str | Path) -> dict:
     aide = root / 'SharedData' / AIDE_FILE
     aide.parent.mkdir(parents=True, exist_ok=True)
     aide.write_text(_aide_html(par_cat), encoding='utf-8')
+    # une page par langue traduite (la barre en haut de chaque page les lie)
+    from core import aide_i18n
+    for lg in aide_i18n.dispo():
+        (aide.parent / f'Console_Aide_{lg}.html').write_text(
+            _aide_html(par_cat, lg), encoding='utf-8')
     loc = root / 'Extras' / 'Localization.csv'
     loc.parent.mkdir(parents=True, exist_ok=True)
     _write(loc, _merge_loc_apps(

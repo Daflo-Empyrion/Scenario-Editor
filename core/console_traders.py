@@ -59,7 +59,9 @@ BUDGET_CYCLE2 = 5_000_000   # idem T2 (x10)
 BUDGET_CYCLE3 = 1_000_000_000
 REAPRO_S = 3600             # cooldown de reapro : secondes RÉELLES de session
 PER_PAGE = 9                # items par page (l'UI affiche 12 options max)
-HUB_PER_PAGE = 15           # commerçants par page de hub
+HUB_PER_PAGE = 11           # commerçants par page de hub
+# 11 + 1 (page suivante / retour) = 12 : le menu du jeu n'affiche
+# que 12 options (vecu 12/12, 15+1 = 4 entrees invisibles par page)
 UNLOCK_LEVEL, UNLOCK_COST = 10, 20
 CONSOLE_ID = 136
 CONSOLE_NAME = 'Frontier_Console_Commercant'
@@ -424,6 +426,18 @@ def _aide_commerce_html() -> str:
 <style>
  body {{ font-family: Segoe UI, Arial, sans-serif; background:#12181d;
         color:#dde6ee; margin:0; padding:18px 22px; font-size:14px; }}
+ .langues {{ text-align:right; margin:0 0 14px; }}
+ .langues a, .langues b {{ display:inline-block; padding:3px 12px;
+        margin-left:6px; border-radius:4px; font-size:13px;
+        text-decoration:none; color:#8fd0ff;
+        background:linear-gradient(#2e3d4a,#1b242c);
+        border:1px solid #3a4a58;
+        box-shadow:0 2px 0 #0e161e, inset 0 1px 0 #405362; }}
+ .langues a:hover {{ background:linear-gradient(#38495a,#202c38); }}
+ .langues a:active {{ transform:translateY(1px);
+        box-shadow:0 1px 0 #0e161e; }}
+ .langues b {{ background:#141d26; border-color:#2c3945; color:#ffd479;
+        box-shadow:none; }}
  h1 {{ font-size:20px; color:#ffd479; margin:0 0 4px; }}
  h2 {{ font-size:15px; color:#8fd0ff; margin:18px 0 6px;
        border-bottom:1px solid #2b3a46; padding-bottom:3px; }}
@@ -971,8 +985,9 @@ def _build_dialogues(traders, catalog, lic_price, budget, reapro, tag='',
 
 # ---------------------------------------------------------------- loc
 
-def _csv_row(key: str, en: str, fr: str, ncols: int = 18) -> str:
-    vals = [key, en, '', fr] + [''] * (ncols - 4)
+def _csv_row(key: str, en: str, fr: str, de: str = '', ru: str = '',
+             ncols: int = 18) -> str:
+    vals = [key, en, de, fr, '', '', '', '', '', ru] + [''] * (ncols - 10)
     return ','.join('"' + v.replace('"', '""') + '"' if (',' in v or '"' in v
                                                           or v == '')
                     else v for v in vals)
@@ -995,17 +1010,31 @@ def _merge_loc(loc_text: str, traders, relic_ok: bool) -> tuple:
         kept.append(ln)
     kept += ['', '# ===== Console commerçante Frontier-FR =====']
     kept.append(_csv_row('Frontier_Console_Commercant', 'Merchant Console',
-                         'Console commerçante'))
+                         'Console commerçante', 'Händlerkonsole',
+                         'Торговая консоль'))
     kept.append(_csv_row(
         'bkiFrontier_Console_Commercant',
         'Personal merchant console. Activate a trader with his licence '
         '(bought from him), then trade from your base.',
         'Console commerçante personnelle. Activez un commerçant avec sa '
         'licence (achetée chez lui), puis commerciez depuis votre base ou '
-        'votre vaisseau capital.'))
+        'votre vaisseau capital.',
+        'Persönliche Händlerkonsole. Aktivieren Sie einen Händler mit '
+        'seiner Lizenz (bei ihm gekauft), und handeln Sie von Ihrer Basis '
+        'oder Ihrem Capitalschiff.',
+        'Личная торговая консоль. Активируйте торговца его лицензией '
+        '(купленной у него) и торгуйте со своей базы или капитанского '
+        'корабля.'))
     if relic_ok:
         for t in traders:
             s = slug(t)
+            # cle du NOM de l'objet : sans elle, le jeu affiche la cle
+            # brute « Frontier_Licence_X » dans l'inventaire et le
+            # commerce (vecu 13/12) — la cle `...info` ne suffit pas
+            kept.append(_csv_row(
+                f'Frontier_Licence_{s}',
+                f'Trading licence — {t}', f'Licence commerciale — {t}',
+                f'Handelslizenz — {t}', f'Торговая лицензия — {t}'))
             kept.append(_csv_row(
                 f'Frontier_Licence_{s}info',
                 f'Trading licence of trader {t}. Consumed when activating '
@@ -1013,11 +1042,19 @@ def _merge_loc(loc_text: str, traders, relic_ok: bool) -> tuple:
                 f'himself.',
                 f'Licence commerciale du commerçant {t}. Consommée lors de '
                 f'l\'activation de {t} sur une console commerçante avancée. '
-                f'Vendue UNIQUEMENT par {t} lui-même.'))
+                f'Vendue UNIQUEMENT par {t} lui-même.',
+                f'Handelslizenz des Händlers {t}. Wird beim Aktivieren von '
+                f'{t} an einer erweiterten Händlerkonsole verbraucht. Wird '
+                f'NUR von {t} selbst verkauft.',
+                f'Торговая лицензия торговца {t}. Расходуется при '
+                f'активации {t} на расширенной торговой консоли. Продаётся '
+                f'ТОЛЬКО самим {t}.'))
         kept.append(_csv_row(
             CONSOLE2_BASE,
             'Advanced merchant console (x10 restock)',
-            'Console commerçante avancée (réapprovisionnement x10)'))
+            'Console commerçante avancée (réapprovisionnement x10)',
+            'Erweiterte Händlerkonsole (Nachfüllen x10)',
+            'Расширенная торговая консоль (пополнение x10)'))
         kept.append(_csv_row(
             f'bki{CONSOLE2_BASE}',
             'Advanced merchant console. Same catalogue as the basic '
@@ -1026,11 +1063,20 @@ def _merge_loc(loc_text: str, traders, relic_ok: bool) -> tuple:
             'Console commerçante avancée. Même catalogue que la console '
             'de base, budget de réapprovisionnement x10. Se fabrique avec '
             '5 consoles T1 et 20 reliques anciennes. Activez les '
-            'commerçants avec leurs licences.'))
+            'commerçants avec leurs licences.',
+            'Erweiterte Händlerkonsole. Gleicher Katalog wie die '
+            'Basiskonsole, x10 Nachfüllbudget. Wird aus 5 T1-Konsolen und '
+            '20 alten Relikten hergestellt. Aktivieren Sie die Händler mit '
+            'ihren Lizenzen.',
+            'Расширенная торговая консоль. Тот же каталог, что у базовой, '
+            'бюджет пополнения x10. Изготовляется из 5 консолей T1 и 20 '
+            'древних реликвий. Активируйте торговцев их лицензиями.'))
         kept.append(_csv_row(
             CONSOLE3_BASE,
             'Merchant console T3 (unlimited cycle budget)',
-            'Console commerçante T3 (budget de cycle illimité)'))
+            'Console commerçante T3 (budget de cycle illimité)',
+            'Händlerkonsole T3 (unbegrenztes Zyklusbudget)',
+            'Торговая консоль T3 (безграничный бюджет цикла)'))
         kept.append(_csv_row(
             f'bki{CONSOLE3_BASE}',
             'Merchant console T3. Same catalogue, cycle budget practically '
@@ -1040,7 +1086,15 @@ def _merge_loc(loc_text: str, traders, relic_ok: bool) -> tuple:
             'Console commerçante T3. Même catalogue, budget de cycle '
             'pratiquement illimité : la seule limite est le stock du '
             'marchand. Se fabrique avec 5 consoles T2 et 20 reliques '
-            'anciennes. Activez les commerçants avec leurs licences.'))
+            'anciennes. Activez les commerçants avec leurs licences.',
+            'Händlerkonsole T3. Gleicher Katalog, Zyklusbudget praktisch '
+            'unbegrenzt : die einzige Grenze ist der Bestand des Händlers. '
+            'Wird aus 5 T2-Konsolen und 20 alten Relikten hergestellt. '
+            'Aktivieren Sie die Händler mit ihren Lizenzen.',
+            'Торговая консоль T3. Тот же каталог, бюджет цикла практически '
+            'безграничен : единственный предел — запас торговца. '
+            'Изготовляется из 5 консолей T2 и 20 древних реликвий. '
+            'Активируйте торговцев их лицензиями.'))
     return '\n'.join(kept) + '\n'
 
 
@@ -1071,6 +1125,33 @@ def _load_names(root: Path) -> dict:
                     acc[key] = fr.replace('"', "'")
                 elif en:
                     acc.setdefault(key, en.replace('"', "'"))
+
+    acc: dict = {}
+    lire(GAME_LOC, acc)
+    lire(Path(root) / 'Extras' / 'Localization.csv', acc)
+    return acc
+
+
+def _noms4(root: Path) -> dict:
+    """Nom affiche FR -> {FR, EN, DE, RU} : pour traduire les noms d'items
+    dans les gabarits de dialogue (slot dn). FR manquant = nom EN, sinon
+    sans entree (le nom reste celui du texte francais)."""
+    import csv
+
+    def lire(p: Path, acc: dict) -> None:
+        if not Path(p).is_file():
+            return
+        with Path(p).open(encoding='utf-8-sig', errors='replace',
+                          newline='') as fh:
+            for r in csv.reader(fh):
+                if len(r) < 10 or not r[0] or r[0] == 'KEY':
+                    continue
+                fr, en, de, ru = (r[i].strip() for i in (3, 1, 2, 9))
+                nom = fr or en
+                if nom and nom not in acc:
+                    acc[nom] = {"FR": nom,
+                                "EN": en or nom, "DE": de or nom,
+                                "RU": ru or nom}
 
     acc: dict = {}
     lire(GAME_LOC, acc)
@@ -1451,11 +1532,45 @@ def regen(scenario_root: str | Path) -> dict:
            dlg_prev + '\n\n' + MARKER + '\n' + '\n'.join(D)
            + ('\n\n' + '\n\n'.join(gardes) + '\n' if gardes else '\n'))
     n_nodes = sum(1 for l in D if l.startswith('{ +Dialogue Name:'))
+    # textes de dialogue -> cles localisees (Dialogues.csv, FR/EN/DE/RU) ;
+    # noms d'items traduits pour le slot dn (noms lus dans Localization.csv
+    # vanille + scenario) ; la passe couvre TOUT le fichier (atelier inclus)
+    from core import dialogues_i18n
+    dialogues_i18n.fichier(sc / 'Dialogues.ecf', sc / 'Dialogues.csv',
+                           noms=_noms4(root))
     # guide de la console commerçante (option AIDE des hubs), meme principe
     # que l'aide atelier : SharedData = embarque au Workshop
     aide = root / 'SharedData' / AIDE_COMMERCE_FILE
     aide.parent.mkdir(parents=True, exist_ok=True)
-    aide.write_text(_aide_commerce_html(), encoding='utf-8')
+    # meme mecanisme que l'aide de l'atelier : barre de langues + une page
+    # par langue traduite (repli propre sur le francais), table TRAD_COMMERCE
+    from core import aide_i18n
+    from core import dialogues_i18n
+
+    def bouton(lg: str, lang: str) -> str:
+        if lg == lang:
+            return f'<b>{aide_i18n.NOMS[lg]}</b>'
+        cible = "Console_Commerce_Aide.html" if lg == "FR" else \
+            f"Console_Commerce_Aide_{lg}.html"
+        return f'<a href="{cible}">{aide_i18n.NOMS[lg]}</a>'
+
+    def page_avec_barre(lang: str) -> str:
+        # la barre est reconstruite PAR PAGE : la langue courante est la
+        # pastille (b), les autres — francais compris — sont cliquables
+        barre = " · ".join(bouton(lg, lang)
+                           for lg in ("FR",)
+                           + tuple(aide_i18n.dispo(aide_i18n.TRAD_COMMERCE)))
+        return page.replace("<body>", '<body>' + chr(10)
+                            + '<div class="langues">' + barre + '</div>', 1)
+
+    page = _aide_commerce_html()
+    aide.write_text(page_avec_barre("FR"), encoding='utf-8')
+    for lg in aide_i18n.dispo(aide_i18n.TRAD_COMMERCE):
+        (aide.parent / f'Console_Commerce_Aide_{lg}.html').write_text(
+            dialogues_i18n.traduire_labels(
+                aide_i18n.traduire_page(page_avec_barre(lg), lg,
+                                        aide_i18n.TRAD_COMMERCE), lg),
+            encoding='utf-8')
     # icone des licences : le moteur scanne SharedData/Content/Bundles/
     # ItemIcons et enregistre chaque PNG (MenuSiteConnectionToken.cs:1836,
     # comme les 1426 PNG de RE2) — aucun bundle Unity a fabriquer.

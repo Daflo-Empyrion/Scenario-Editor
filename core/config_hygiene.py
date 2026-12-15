@@ -862,6 +862,35 @@ def _cles_par_dictionnaire(code: str) -> list:
     return out
 
 
+def scan_dialogue_option_cap(scenario: Path, seuil: int = 12) -> list:
+    """[(fichier, ligne, dialogue, nb)] des dialogues NOS (prefixe Frontier)
+    dont le menu depasse `seuil` entrees.
+
+    Vecu 12/12 : le menu de dialogue du jeu n'affiche que les **12 premieres**
+    options ; tout ce qui suit est invisible, sans erreur ni log. Une entree
+    « prime » placee en 13e n'est jamais apparue, et « Quitter » non plus.
+    Seuls les dialogues prefixes `Frontier` sont controles : le PDA vanille
+    contient un dialogue a 17 options qu'on ne modifie pas."""
+    path = Path(scenario) / "Content" / "Configuration" / "Dialogues.ecf"
+    if not path.is_file():
+        return []
+    rel = str(path.relative_to(Path(scenario)))
+    out = []
+    nom, ligne, nb = "", 0, 0
+    for i, ln in enumerate(path.read_bytes().decode("utf-8", "replace").splitlines(), 1):
+        s = ln.strip()
+        if s.startswith("{ +Dialogue Name:"):
+            if nom.startswith("Frontier") and nb > seuil:
+                out.append((rel, ligne, nom, nb))
+            nom = s.split(":", 1)[1].strip()
+            ligne, nb = i, 0
+        elif s.startswith("Option_"):
+            nb += 1
+    if nom.startswith("Frontier") and nb > seuil:
+        out.append((rel, ligne, nom, nb))
+    return out
+
+
 def scan_dialogue_functions(scenario: Path) -> list:
     """[(dialogue, type, detail)] : blocs Functions invalides.
 
@@ -3163,4 +3192,810 @@ def scan_poi_group_blueprints(scenario: Path) -> list:
                 entete = read_header(epb) if epb.is_file() else None
                 if not entete or not entete[0]:
                     out.append((str(cfg.relative_to(root)), i, groupe, nom))
+    return out
+
+
+def scan_resource_spawn_specs(scenario: Path) -> list:
+    """[(fichier, ligne, ressource)] des `SpawnResource` de POI qui citent une
+    ressource absente du `RandomResources` du MEME playfield.
+
+    Vecu 11/12 (Frontier-FR) : `RandomResources` vide et 98 playfields dont
+    les POI portent encore `SpawnResource` -> le moteur logue
+    « No specification of random resource 'X' » (RandomPlacer
+    PlacePoiResources) et ne pose AUCUN gisement. Une spec
+    `CountMinMax: [ 0, 0 ]` fait taire l'alerte sans rien poser (max = 0).
+    """
+    root = Path(scenario)
+    out = []
+    for pf in sorted((root / "Playfields").glob("*/playfield_static.yaml")):
+        texte = read_text_raw(pf)[0]
+        bloc = re.search(r"^RandomResources:\s*$(.*?)(?=^\S|\Z)", texte,
+                         re.M | re.S)
+        declares = (set(re.findall(r"^\s*-\s*Name:\s*(\w+)", bloc.group(1), re.M))
+                    if bloc else set())
+        for i, ligne in enumerate(texte.splitlines(), 1):
+            if ligne.lstrip().startswith("#"):
+                continue
+            m = re.search(r"SpawnResource:\s*\[([^\]]*)\]", ligne)
+            if not m:
+                continue
+            for jeton in m.group(1).split(","):
+                nom = jeton.strip().strip("'\"").split(":")[0]
+                if nom and nom not in declares:
+                    out.append((str(pf.relative_to(root)), i, nom))
+    return out
+
+
+def scan_furnace_input_collisions(scenario: Path) -> list:
+    """[(fichier, ligne, item, noms)] des templates du FOUR (Target contient
+    « Furn », BaseItem: true, UNE seule entree) partageant le MEME item
+    d'entree.
+
+    Vecu 11/12 : la map d'auto-conversion du four est un dictionnaire
+    `itemEntree -> itemSortie` construit une fois depuis tous ces templates
+    (`DeployIcon`, `Dictionary.Add`) : un doublon d'ENTREE leve une exception
+    non attrapee au premier contact avec un four (UI ou tick). Deux sorties
+    differentes pour la meme entree pierre = four casse.
+    """
+    root = Path(scenario)
+    path = root / "Content" / "Configuration" / "Templates.ecf"
+    if not path.is_file():
+        return []
+    lignes = read_text_raw(path)[0].splitlines()
+    par_entree: dict = {}
+    out = []
+    for debut, fin, nom, stations in _template_blocks(read_text_raw(path)[0]):
+        if "Furn" not in stations:
+            continue
+        corps = chr(10).join(lignes[debut:fin + 1])
+        if not re.search(r"(?m)^\s*BaseItem:\s*true", corps):
+            continue
+        bloc = re.search(r"Child Inputs(.*?)(?:\n}|$)", corps, re.S)
+        entrees = re.findall(r"(?m)^\s*([A-Za-z][A-Za-z0-9_]*):\s*\d+\s*$",
+                             bloc.group(1)) if bloc else []
+        if len(entrees) != 1:
+            continue
+        item = entrees[0]
+        vus = par_entree.setdefault(item, [])
+        vus.append((debut, nom))
+        if len(vus) > 1:
+            out.append((str(path.relative_to(root)), debut + 1, item,
+                        tuple(n for _d, n in vus)))
+    return out
+
+
+def scan_pda_chapter_doublons(scenario: Path) -> list:
+    """[(fichier, ligne, titre)] des ChapterTitle PDA dupliques.
+
+    Vecu 11/12 : un chapitre insere en double (script de reparation) ->
+    le chargeur PDA construit un dictionnaire par titre de chapitre et
+    `Dictionary.Add` leve au chargement (« An item with the same key has
+    already been added ») : le PDA est inutilisable. Contrairement aux
+    TaskTitle (doublons vanilla toleres : 46), les titres de CHAPITRES sont
+    des cles uniques.
+    """
+    root = Path(scenario)
+    path = root / "Extras" / "PDA" / "PDA.yaml"
+    if not path.is_file():
+        return []
+    titres: dict = {}
+    out = []
+    for i, ligne in enumerate(read_text_raw(path)[0].splitlines(), 1):
+        m = re.match(r"\s*- ChapterTitle:\s*(\S+)", ligne)
+        if not m:
+            continue
+        titre = m.group(1)
+        vus = titres.setdefault(titre, [])
+        vus.append((i, titre))
+        if len(vus) > 1:
+            out.append((str(path.relative_to(root)), i, titre))
+    return out
+
+
+def _pda_items(lignes: list, cle: str, origine: int = 0) -> list:
+    """[(ligne, valeur, [lignes propres])] des items `- <cle>: valeur` d'un
+    PDA : une ligne appartient a l'item tant que son indentation depasse la
+    sienne (les sous-listes d'un item sont donc dans ses lignes propres).
+    `origine` = index base 0 de `lignes[0]` dans le fichier entier : les
+    numeros restent absolus quand on passe les lignes propres d'un item."""
+    out = []
+    encours = None
+    for i, ligne in enumerate(lignes, 1):
+        indent = len(ligne) - len(ligne.lstrip())
+        m = re.match(r"[ ]*- " + cle + r":[ \t]*(\S+)", ligne)
+        if m:
+            encours = [i + origine, m.group(1).strip("'\""), [], indent]
+            out.append(encours)
+            continue
+        if (encours is None or not ligne.strip()
+                or ligne.lstrip().startswith("#")):
+            continue
+        if indent > encours[3]:
+            encours[2].append(ligne)
+        else:
+            encours = None
+    return out
+
+
+def _pda_props(lignes: list) -> dict:
+    """Cles lues dans les lignes d'un item PDA : valeur simple (str) ou liste
+    d'items (list). Les niveaux imbriques sont aplatis : on ne cherche ici
+    que des cles simples (Check, Description, Names, Types)."""
+    props: dict = {}
+    liste = None
+    for ligne in lignes:
+        s = ligne.strip()
+        m = re.match(r"(\w+):[ \t]*(.*)$", s)
+        if m and not s.startswith("- "):
+            liste = None
+            if m.group(2):
+                props[m.group(1)] = m.group(2).strip()
+            else:
+                props[m.group(1)] = []
+                liste = m.group(1)
+            continue
+        m = re.match(r"- (.+)$", s)
+        if m and liste:
+            props[liste].append(m.group(1).strip().strip("'\""))
+    return props
+
+
+def scan_pda_action_contract(scenario: Path) -> list:
+    """[(fichier, ligne, action, motif, gravite)] des actions PDA (des taches
+    et des activations de chapitre) qui enfreignent le contrat de leur `Check`.
+
+    Regles lues dans le client 1.20.1 (vecu 12/12, quete des artefacts de
+    Frontier-FR) :
+    - sans `Description` : « Malformed action », le chapitre entier est retire
+      du PDA au chargement ;
+    - `InventoryContainsCountOfItem` sans `Names` : « Cannot create ... action
+      - please use Names and Types parameters » puis NRE a chaque evenement
+      d'inventaire (`RequiredNames` reste nul) ;
+    - `ItemsPickedUp` avec `Names` : l'evenement ne transporte jamais de nom,
+      « PDA: Missing Name parameter » a chaque ramassage et l'action ne
+      progresse jamais ;
+    - `InventoryContainsCountOfItem` avec autre chose qu'un seul `Types` :
+      « Cannot create ... action - please use exactly one Type to check for »
+      a chaque activation, MAIS l'action est creee et marche (maximum des
+      comptes en NeedOne, minimum en NeedAll : le tutoriel vanille l'utilise
+      avec 25 armes). Avertissement seulement.
+    """
+    root = Path(scenario)
+    pda = root / "Extras" / "PDA" / "PDA.yaml"
+    if not pda.is_file():
+        return []
+    rel = str(pda.relative_to(root))
+    lignes = read_text_raw(pda)[0].splitlines()
+    out = []
+    for chap in _pda_items(lignes, "ChapterTitle"):
+        blocs = [(a[0], a[1], _pda_props(a[2]).get("Check", ""), _pda_props(a[2]))
+                 for t in _pda_items(chap[2], "TaskTitle", chap[0])
+                 for a in _pda_items(t[2], "ActionTitle", t[0])]
+        blocs += [(c[0], "", c[1], _pda_props(c[2]))
+                  for c in _pda_items(chap[2], "Check", chap[0])]
+        for ligne, action, check, p in blocs:
+            motifs = []
+            if action and not p.get("Description", "").strip("'\""):
+                motifs.append(("sans Description (chapitre retire : "
+                               "« Malformed action »)", "error"))
+            if check == "InventoryContainsCountOfItem":
+                if not p.get("Names"):
+                    motifs.append(("InventoryContainsCountOfItem sans Names "
+                                   "(NRE a chaque evenement d'inventaire)",
+                                   "error"))
+                n_types = len(p.get("Types", []))
+                if n_types != 1:
+                    motifs.append((f"InventoryContainsCountOfItem avec {n_types} "
+                                   f"Types : « Cannot create ... action » au log a "
+                                   f"chaque activation (l'action marche : max en "
+                                   f"NeedOne, min en NeedAll)", "warning"))
+            elif check == "ItemsPickedUp" and p.get("Names"):
+                motifs.append(("ItemsPickedUp avec Names (ne progresse jamais : "
+                               "« Missing Name parameter »)", "error"))
+            out.extend((rel, ligne, action or check, m, g) for m, g in motifs)
+    return out
+
+
+def scan_pda_csv_cles(scenario: Path,
+                      base_config: Path | str = BASE_CONFIG) -> list:
+    """[(fichier, ligne, cle)] des cles `pda_*` citees par un chapitre (titre
+    et description du chapitre, titre de tache, titre et description d'action)
+    et absentes de tous les CSV de localisation.
+
+    Vecu 12/12 (Frontier-FR) : 66 cles de la quete des artefacts manquaient au
+    CSV, le PDA affichait la cle BRUTE (`pda_Archev_T1`) sans aucune erreur au
+    log. Seules les cles en `pda_` sont controlees : les titres bruts du PDA
+    vanille (FAQ cachees : `AlienParasite`...) ne sont pas des cles. Les cles
+    du PDA vanille comptent comme presentes : le dictionnaire du jeu est
+    fusionne et `Default Random EXP` cite 6 cles qui n'existent que la.
+    """
+    import csv
+    import io
+
+    root = Path(scenario)
+    pda = root / "Extras" / "PDA" / "PDA.yaml"
+    if not pda.is_file():
+        return []
+    presentes = set()
+    csvs = [root / "Extras" / "PDA" / "PDA.csv",
+            root / "Extras" / "Localization.csv",
+            Path(base_config).parent / "Extras" / "PDA" / "PDA.csv"]
+    for chemin in csvs:
+        if chemin.is_file():
+            for row in csv.reader(io.StringIO(read_text_raw(chemin)[0])):
+                if row:
+                    presentes.add(row[0].strip())
+    motif = re.compile(r"[ ]*(?:- (?:ChapterTitle|TaskTitle|ActionTitle)"
+                       r"|Description):[ \t]*(\S+)")
+    out = []
+    for i, ligne in enumerate(read_text_raw(pda)[0].splitlines(), 1):
+        m = motif.match(ligne)
+        if m:
+            cle = m.group(1).strip("'\"")
+            if cle.lower().startswith("pda_") and cle not in presentes:
+                out.append((str(pda.relative_to(root)), i, cle))
+    return out
+
+
+def scan_pda_task_display(scenario: Path, seuil: int = 10) -> list:
+    """[(fichier, ligne, tache, nb)] des taches PDA qui affichent plus de
+    `seuil` actions dans le suivi HUD (une ligne par action dont
+    `DisplayTitle` n'est pas false).
+
+    Vecu 12/12 (Frontier-FR, quete des artefacts) : 22 actions dans une tache
+    = 22 lignes dans le suivi HUD. Le client 1.20.1 n'y imprime que les
+    actions a `DisplayTitle` vrai (`UncheckAssistant`) ; la fenetre du PDA,
+    elle, liste toutes les actions (cases et texte), ce drapeau ou pas :
+    `DisplayTitle: false` allegere le HUD sans toucher a l'evaluation.
+    Seuil = la plus grande tache du PDA vanille (10 actions).
+    """
+    root = Path(scenario)
+    pda = root / "Extras" / "PDA" / "PDA.yaml"
+    if not pda.is_file():
+        return []
+    rel = str(pda.relative_to(root))
+    out = []
+    for chap in _pda_items(read_text_raw(pda)[0].splitlines(), "ChapterTitle"):
+        for t in _pda_items(chap[2], "TaskTitle", chap[0]):
+            visibles = [
+                a for a in _pda_items(t[2], "ActionTitle", t[0])
+                if _pda_props(a[2]).get("DisplayTitle", "true").lower()
+                != "false"]
+            if len(visibles) > seuil:
+                out.append((rel, t[0], t[1], len(visibles)))
+    return out
+
+
+def _fnv1a(s: str) -> int:
+    """Id d'une tache ou d'une action PDA : FNV-1a 32 bits du titre, signe
+    (StreamProviderConnectionToken.OpenImage du client)."""
+    import struct
+
+    h = 0x811C9DC5
+    for c in s:
+        h = ((h ^ ord(c)) * 0x01000193) & 0xFFFFFFFF
+    return struct.unpack("<i", struct.pack("<I", h))[0]
+
+
+def _ply_lire(data: bytes, r: list, fmt: str):
+    import struct
+
+    v = struct.unpack_from("<" + fmt, data, r[0])[0]
+    r[0] += struct.calcsize("<" + fmt)
+    return v
+
+
+def _ply_chaine(data: bytes, r: list) -> str:
+    n = decal = 0
+    while True:
+        o = data[r[0]]
+        r[0] += 1
+        n |= (o & 0x7F) << decal
+        if not o & 0x80:
+            break
+        decal += 7
+    r[0] += n
+    return data[r[0] - n:r[0]].decode("utf-8", "replace")
+
+
+def _ply_action(data: bytes, r: list) -> int:
+    """Id d'un ActionState (ActionState.Read du client, versions 1 a 7)."""
+    v = _ply_lire(data, r, "B")
+    if not 1 <= v <= 7:
+        raise ValueError(v)
+    a = _ply_lire(data, r, "i")
+    # ParentTaskId, IsComplete, CompletedAmount
+    r[0] += (4 if v >= 2 else 0) + 5
+    if _ply_lire(data, r, "?"):         # CompletedTypes
+        r[0] += _ply_lire(data, r, "i") * (8 if v >= 7 else 4)
+    if v >= 3 and _ply_lire(data, r, "?"):      # CompletedNames
+        for _ in range(_ply_lire(data, r, "i")):
+            _ply_chaine(data, r)
+    # HudActionIdx, CompletedFloatAmount, isOptional
+    r[0] += (4 if v >= 4 else 0) + (4 if v >= 5 else 0) + (1 if v >= 6 else 0)
+    return a
+
+
+def _ply_etats(data: bytes, ids: set) -> list:
+    """[(id chapitre, {id tache: {id action}})] des ChapterState (version 10)
+    d'un `.ply` dont l'id est celui d'un chapitre connu (ids non signes)."""
+    import struct
+
+    out = []
+    vus = set()
+    for m in re.finditer(b"\x0a", data):
+        r = [m.start() + 1]               # apres l'octet de version 10
+        try:
+            cid = _ply_lire(data, r, "i") & 0xFFFFFFFF
+            if cid not in ids or cid in vus:
+                continue
+            # Dummy, ExecCount, LastExecTicks, IsInvisible
+            r[0] += 1 + 2 + 8 + 1
+            taches = {}
+            for _ in range(_ply_lire(data, r, "i")):
+                if _ply_lire(data, r, "B") != 3:
+                    raise ValueError
+                tid = _ply_lire(data, r, "i")
+                taches[tid] = {_ply_action(data, r)
+                               for _ in range(_ply_lire(data, r, "i"))}
+                r[0] += 2                  # IsActive, HasUniqueItems
+            if _ply_lire(data, r, "?"):    # dataOverrides (ReadDict)
+                for _ in range(_ply_lire(data, r, "i")):
+                    _ply_chaine(data, r)
+                    _ply_chaine(data, r)
+        except (ValueError, struct.error, IndexError):
+            continue
+        vus.add(cid)
+        out.append((cid, taches))
+    return out
+
+
+def scan_pda_saved_state(pda_yaml: Path, ply: Path) -> list:
+    """[(chapitre, tache, action, motif)] des taches et actions PDA que le
+    joueur n'a pas en etat dans son `.ply`.
+
+    Le moteur identifie une tache ou une action par le hash de son TITRE et,
+    a l'activation d'un chapitre, reutilise tel quel l'etat deja stocke dans
+    le fichier du joueur. Un titre change (ou une action ajoutee) entre la
+    definition chargee et cet etat = « No ActionState found for action ... --
+    PDA updated? » puis NRE a chaque chargement tant que le chapitre est actif
+    (vecu 12/12, quete des artefacts). Les entrees en trop dans l'etat sont
+    sans effet : seules comptent les taches et actions de la DEFINITION.
+    """
+    texte = read_text_raw(Path(pda_yaml))[0]
+    m = re.search(r"^Creator:[ \t]*(.*)$", texte, re.M)
+    base = _fnv1a(m.group(1).strip()) if m else 0
+    attendus: dict = {}                   # id chapitre -> (titre, taches)
+    for chap in _pda_items(texte.splitlines(), "ChapterTitle"):
+        taches = {}
+        for t in _pda_items(chap[2], "TaskTitle", chap[0]):
+            taches[_fnv1a(t[1])] = (
+                t[1], {_fnv1a(a[1]): a[1]
+                       for a in _pda_items(t[2], "ActionTitle", t[0])})
+        attendus[(base + 3 * _fnv1a(chap[1])) & 0xFFFFFFFF] = (chap[1], taches)
+    out = []
+    for cid, stockees in _ply_etats(Path(ply).read_bytes(), set(attendus)):
+        titre, taches = attendus[cid]
+        for tid, (nom, actions) in taches.items():
+            if tid not in stockees:
+                out.append((titre, nom, "", "tache absente de l'etat du joueur"))
+                continue
+            manquantes = [actions[a] for a in actions if a not in stockees[tid]]
+            if manquantes:
+                out.append((titre, nom, manquantes[0],
+                            f"{len(manquantes)} action(s) absente(s) de l'etat "
+                            f"du joueur"))
+    return out
+
+
+def scan_dialogues_localisation(scenario: Path) -> list:
+    """(etat, champ, cle, motif) des cles de dialogue Frontier posees dans
+    Dialogues.ecf mais absentes ou incompletes dans Dialogues.csv.
+
+    Les textes de dialogue sont des CLES resolues par langue du jeu via
+    Content/Configuration/Dialogues.csv (mecanisme vanille df_dlg_*,
+    verifie 13/12). Une cle sans ligne CSV — ou sans les 4 langues —
+    s'affiche BRUTE a l'ecran pour une langue au moins (les joueurs voient
+    « fc_com_... » au lieu du texte). Verifie les colonnes English (1),
+    Deutsch (2), Francais (3) et Russian (9)."""
+    import csv as _csv
+    ecf = Path(scenario) / 'Content' / 'Configuration' / 'Dialogues.ecf'
+    csvp = Path(scenario) / 'Content' / 'Configuration' / 'Dialogues.csv'
+    if not ecf.is_file():
+        return []
+    texte = read_text_raw(ecf)[0]
+    # CSV absent = TOUTES les cles s'affichent brutes : le cas fautif maximal
+    sep = '\n{ +Dialogue Name: '
+    cles: dict[str, str] = {}
+    for m in re.finditer(r'^\{ \+Dialogue Name: (Frontier_\S+)', texte,
+                         re.M):
+        etat = m.group(1)
+        fin = texte.find(sep, m.start())
+        bloc = texte[m.start():fin if fin > 0 else len(texte)]
+        for v in re.finditer(r'^\s+(?:NPCName|Output|Option_\d+|Input): '
+                             r'((?:fa|fc)_\w+)\s*$', bloc, re.M):
+            cles.setdefault(v.group(1), etat)
+    lignes: dict[str, list] = {}
+    if csvp.is_file():
+        with csvp.open(encoding='utf-8-sig', errors='replace',
+                       newline='') as fh:
+            for r in _csv.reader(fh):
+                if r and r[0]:
+                    lignes[r[0].strip()] = r
+    out = []
+    for cle, etat in sorted(cles.items()):
+        if cle not in lignes:
+            out.append((etat, cle, '', 'absente de Dialogues.csv'))
+            continue
+        vals = lignes[cle]
+        manq = [n for n, i in (('English', 1), ('Deutsch', 2),
+                               ('Français', 3), ('Russian', 9))
+                if len(vals) <= i or not vals[i].strip()]
+        if manq:
+            out.append((etat, cle, ', '.join(manq),
+                        'langue(s) vide(s) dans Dialogues.csv'))
+    return out
+
+
+def _noms_statuts(valeur: str) -> list:
+    """Noms d'effets d'une valeur ECF : `A, display: X` -> [A] ;
+    `"A,B", display: X` -> [A, B]."""
+    valeur = valeur.strip()
+    if valeur.startswith('"'):
+        m = re.match(r'"([^"]*)"', valeur)
+        valeur = m.group(1) if m else ''
+    else:
+        valeur = valeur.split(',')[0]
+    return [v.strip() for v in valeur.split(',') if v.strip()]
+
+
+def scan_status_effect_references(scenario: Path) -> list:
+    """(fichier, ligne, nom, cle) des references a un status effect
+    inexistant dans StatusEffects.ecf.
+
+    Un `Buff:` consomme (ItemsConfig, enfant Class: Eat), un `Debuff:` de
+    cure, ou une reference interne (OnExpired, Mutex, Requires, Evolves,
+    Actions: buff()/debuff(), Buff d'immunite) qui ne designe pas un effet
+    DEFINI est ignore silencieusement : le buff ne s'applique jamais, sans
+    la moindre erreur au log du jeu."""
+    cfg = Path(scenario) / 'Content' / 'Configuration'
+    ecf_status = cfg / 'StatusEffects.ecf'
+    ecf_items = cfg / 'ItemsConfig.ecf'
+    if not ecf_status.is_file() or not ecf_items.is_file():
+        return []
+    texte_status = read_text_raw(ecf_status)[0]
+    defs = set()
+    for ln in texte_status.split('\n'):
+        if ln.lstrip().startswith('#'):
+            continue
+        m = re.match(r'\{ \+?StatusEffect Name: (\S+)', ln)
+        if m:
+            defs.add(m.group(1))
+    out = []
+
+    def _faux(fichier, i, noms, cle):
+        for nom in noms:
+            if nom not in defs:
+                out.append((fichier, i, nom, cle))
+
+    for i, ln in enumerate(read_text_raw(ecf_items)[0].split('\n'), 1):
+        if ln.lstrip().startswith('#'):
+            continue
+        m = re.match(r'\s+(Buff|Debuff): (.+)$', ln)
+        if m:
+            _faux('ItemsConfig.ecf', i, _noms_statuts(m.group(2)), m.group(1))
+
+    for i, ln in enumerate(texte_status.split('\n'), 1):
+        if ln.lstrip().startswith('#'):
+            continue
+        m = re.match(r'\s+(OnExpired|Mutex|Requires): (.+)$', ln)
+        if m:
+            _faux('StatusEffects.ecf', i, _noms_statuts(m.group(2)),
+                  m.group(1))
+            continue
+        m = re.match(r'\s+Evolves: "?([^,"]+)', ln)
+        if m:
+            _faux('StatusEffects.ecf', i, [m.group(1).strip()], 'Evolves')
+            continue
+        m = re.match(r'\s+(Actions|DebuffActions): (.+)$', ln)
+        if m:
+            # Actions = liste d'appels (damage, screen, setvar...) : seuls
+            # buff()/debuff() designent un effet
+            for appel in re.findall(r'[bd]uff\(([^)]+)\)', m.group(2)):
+                _faux('StatusEffects.ecf', i,
+                      [n.strip().strip('"') for n in appel.split(',')],
+                      m.group(1))
+            continue
+        m = re.match(r'\s+(Buff|Debuff): (.+)$', ln)
+        if m:
+            _faux('StatusEffects.ecf', i, _noms_statuts(m.group(2)),
+                  m.group(1))
+    return out
+
+
+_CLEFS_MODIFY = ('Amount', 'SetValue', 'ModifyMaxValue', 'Value')
+
+
+def scan_status_effect_modify_contract(scenario: Path) -> list:
+    """(ligne, effet, cle suspecte) des childs Modify de StatusEffects.ecf
+    sans aucune valeur applicative (Amount, SetValue, ModifyMaxValue,
+    Value).
+
+    Le resolveur du jeu jette « Modify must have a ModifyMaxValue or
+    Value property! » et AVORTE la lecture du fichier : tous les effets
+    definis apres le bloc fautif deviennent « Unknown temp effect ».
+    Vecu 13/12 : l'en-tete documente du fichier nomme la cle « MaxModify »
+    qui n'existe PAS cote moteur (la vraie cle est ModifyMaxValue, enum
+    Flat|Factor — la doc dit Float)."""
+    ecf = Path(scenario) / 'Content' / 'Configuration' / 'StatusEffects.ecf'
+    if not ecf.is_file():
+        return []
+    lignes = read_text_raw(ecf)[0].split('\n')
+    out = []
+    effet = ''
+    courant = None          # (nom du child, ligne d'ouverture)
+    cles = set()
+    for i, ln in enumerate(lignes, 1):
+        if ln.lstrip().startswith('#'):
+            continue
+        m = re.match(r'\{ \+?StatusEffect Name: (\S+)', ln)
+        if m:
+            effet = m.group(1)
+            continue
+        m = re.match(r'\s+\{ Child Modify\d+', ln)
+        if m:
+            courant = (ln.strip(), i)
+            cles = set()
+            continue
+        if courant is not None:
+            if ln.strip() == '}':
+                if not (cles & set(_CLEFS_MODIFY)):
+                    cles_vue = ', '.join(sorted(cles)) or 'vide'
+                    out.append((courant[1], effet,
+                                f'{courant[0]} sans '
+                                f"{'/'.join(_CLEFS_MODIFY)} "
+                                f"(cles: {cles_vue})"))
+                courant = None
+                continue
+            m2 = re.match(r'\s*([A-Za-z_]+):', ln)
+            if m2:
+                cles.add(m2.group(1))
+    return out
+
+
+def scan_item_name_localisation(scenario: Path,
+                                vanilla_content: str = "") -> list:
+    """(fichier, ligne, item, manque) des items AJOUTES par le scenario
+    dont le NOM n'a pas de ligne de localisation.
+
+    Le jeu affiche le nom d'un objet en resolvant sa cle — le `Name` de
+    l'item — dans `Extras/Localization.csv` (le fichier du scenario
+    recouvre celui du jeu). Sans ligne, c'est la CLE BRUTE qui s'affiche
+    dans l'inventaire, le commerce et les recettes (vecu 13/12 : les 69
+    licences marchands affichaient « Frontier_Licence_X » — leur cle
+    `...info` existait, la cle de nom non).
+
+    Seuls les items ABSENTS de l'ItemsConfig vanille sont verifies : les
+    items du jeu se resolvent dans la localisation de base, pas la notre.
+    Sans chemin vanille, rien n'est verifie (pas de faux positifs)."""
+    import csv as _csv
+    cfg = Path(scenario) / 'Content' / 'Configuration'
+    items = cfg / 'ItemsConfig.ecf'
+    if not items.is_file() or not vanilla_content:
+        return []
+    vanille = Path(vanilla_content) / 'Configuration' / 'ItemsConfig.ecf'
+    if not vanille.is_file():
+        return []
+    van_noms = set(re.findall(
+        r'^\{ \+?Item(?: Id: \d+)?,? Name: ([A-Za-z0-9_]+)',
+        read_text_raw(vanille)[0], re.M))
+    loc = Path(scenario) / 'Extras' / 'Localization.csv'
+    cles: dict = {}
+    if loc.is_file():
+        with loc.open(encoding='utf-8-sig', errors='replace',
+                      newline='') as fh:
+            for r in _csv.reader(fh):
+                if r and r[0].strip():
+                    cles[r[0].strip()] = r
+    out = []
+    lignes = read_text_raw(items)[0].split('\n')
+    for i, ln in enumerate(lignes, 1):
+        m = re.match(r'^\{ \+?Item(?: Id: \d+)?,? Name: ([A-Za-z0-9_]+)', ln)
+        if not m:
+            continue
+        nom = m.group(1)
+        if nom in van_noms:
+            continue
+        # seul un item VISIBLE peut montrer sa cle brute : les armes et
+        # munitions internes (ShowUser: No) ne s'affichent jamais
+        bloc = lignes[i - 1:i + 16]
+        if not any('ShowUser: Yes' in l for l in bloc):
+            continue
+        vals = cles.get(nom)
+        if vals is None:
+            out.append(('ItemsConfig.ecf', i, nom, 'absente'))
+            continue
+        manq = [n for n, k in (('EN', 1), ('DE', 2), ('FR', 3), ('RU', 9))
+                if len(vals) <= k or not vals[k].strip()]
+        if manq:
+            out.append(('ItemsConfig.ecf', i, nom,
+                        'langue(s) vide(s) : ' + ', '.join(manq)))
+    return out
+
+
+_BLOC_ENTETE_RE = re.compile(r"^\{ \+?Block (?:Id: \d+, )?Name: ([^,\s}]+)")
+
+
+def _blocs_texte(scenario: Path) -> dict:
+    """{nom: texte du bloc} des blocs de PREMIER niveau de BlocksConfig.
+
+    `_blocks_config` s'arrete au premier `}` imbrique : inutilisable pour une
+    culture, dont `Next`/`OnHarvest` vivent dans les `{ Child ... }`.
+    """
+    path = Path(scenario) / "Content" / "Configuration" / "BlocksConfig.ecf"
+    if not path.is_file():
+        return {}
+    texte = (path.read_bytes().decode("utf-8-sig", errors="replace")
+             .replace("\r\n", "\n"))
+    out: dict = {}
+    nom, corps = None, []
+    for ln in texte.split("\n"):
+        if nom is None:
+            m = _BLOC_ENTETE_RE.match(ln)
+            if m:
+                nom, corps = m.group(1), [ln]
+            continue
+        corps.append(ln)
+        if ln.startswith("}"):
+            out[nom] = "\n".join(corps)
+            nom = None
+    return out
+
+
+def _fertile_plafond(scenario: Path) -> int:
+    """Plus haut `fertile_level` declare dans MaterialConfig (0 si absent)."""
+    path = Path(scenario) / "Content" / "Configuration" / "MaterialConfig.ecf"
+    if not path.is_file():
+        return 0
+    texte = read_text_raw(path)[0]
+    return max((int(m) for m in re.findall(r"^\s*fertile_level:\s*(\d+)",
+                                           texte, re.M)), default=0)
+
+
+def scan_plant_chain(scenario: Path) -> list:
+    """[(bloc, code, detail)] des cultures dont la chaine de pousse est cassee.
+
+    Vecu 13/12 (serre hydroponique) : quatre pieges MUETS, pas une ligne au log.
+    - `Next:` vers un bloc inexistant : la plante reste au Stage1 pour
+      toujours ;
+    - `OnHarvest:` vers un bloc inexistant : la recolte ne rend rien ;
+    - `FertileLevel:` plus haut que tout `fertile_level` de MaterialConfig :
+      la plante meurt partout, y compris sur sa parcelle dediee ;
+    - `SizeInBlocks` en DALLE VERTICALE (plus d'un de haut, un seul de large
+      ou de profond) : confusion d'axes — la cle se lit X,Y,Z, une empreinte
+      3x3 d'un bloc de haut s'ecrit "3,1,3" et non "3,3,1". Vecu en jeu avec
+      "3,3,1" : cage de pose verticale, fantome couche. Les plantes vanilla
+      volumineuses (3,2,3 / 2,2,2 / 1,3,1) ne sont pas touchees ;
+    - `GrowthTimeInfo` (infobulle) different de la somme des `GrowthRate`
+      de la chaine, pour les blocs AJOUTES seulement (la vanille a ses
+      propres ecarts, ex. ElderberryStage1 : 74 affiche pour 34). Vecu 13/12 :
+      une baie a un seul stade, `GrowthRate: 15` pour une infobulle de 45.
+      Le delai du tick vaut `GrowthRate x 20 ticks x 60 s` : une minute par
+      unite, PAR STADE.
+    Codes : `next` et `onharvest` (erreurs), `fertile`, `dalle` et
+    `growthinfo` (avertissements).
+    """
+    blocs = _blocs_texte(scenario)
+    if not blocs:
+        return []
+    noms, out = set(blocs), []
+    for nom, corps in blocs.items():
+        if not re.search(r"^\s*Class:\s*(PlantGrowing|CropsGrown)\b",
+                         corps, re.M):
+            continue
+        for cle, code in (("Next", "next"), ("OnHarvest", "onharvest")):
+            m = re.search(rf"^\s*{cle}:\s*([^#\s]+)", corps, re.M)
+            if m and m.group(1).strip('"') not in noms:
+                out.append((nom, code, f"{cle}: {m.group(1)}"))
+        m = re.search(r'^\s*SizeInBlocks:\s*"?\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)',
+                      corps, re.M)
+        if m:
+            x, y, z = (int(g) for g in m.groups())
+            if y > 1 and min(x, z) == 1 < max(x, z):
+                out.append((nom, "dalle", f"SizeInBlocks {x},{y},{z} : "
+                                          f"{y} de haut, 1 de large ou de profond"))
+        m = re.search(r"^\s*GrowthTimeInfo:\s*(\d+)", corps, re.M)
+        if m and re.match(r"\{\s*\+Block", corps):
+            duree, maillon, vus = 0.0, nom, set()
+            while maillon in blocs and maillon not in vus:
+                r = re.search(r"^\s*GrowthRate:\s*([\d.]+)", blocs[maillon],
+                              re.M)
+                if not r:
+                    break
+                vus.add(maillon)
+                duree += float(r.group(1))
+                n = re.search(r"^\s*Next:\s*([^#\s]+)", blocs[maillon], re.M)
+                maillon = n.group(1).strip('"') if n else ""
+            if abs(duree - int(m.group(1))) >= 1:
+                out.append((nom, "growthinfo",
+                            f"GrowthTimeInfo {m.group(1)} min, chaine "
+                            f"{duree:g} min"))
+    plafond = _fertile_plafond(scenario)
+    for nom, corps in blocs.items():
+        m = re.search(r"^\s*FertileLevel:\s*(\d+)", corps, re.M)
+        if m and int(m.group(1)) > plafond:
+            out.append((nom, "fertile",
+                        f"FertileLevel {m.group(1)} > fertile_level {plafond}"))
+    return out
+
+
+_MODELE_BUNDLE_RE = re.compile(r"^@([\w.\-]+)/(.+)$")
+
+
+def scan_bundle_prefab_materials(scenario: Path) -> list:
+    """[(bloc, ligne, detail)] des blocs dont le prefab, pris dans un bundle
+    DU SCENARIO, garde un emplacement de materiau vide.
+
+    Vecu 13/12 (baies hydroponiques de Frontier) : deux materiaux Unity
+    construits sous le MEME NOM — le second efface le premier, deja
+    reference par un prefab ; l'emplacement reste vide et la piece ne se
+    dessine pas (tige du ble invisible dans l'apercu). Ni le build Unity ni
+    le chargement du jeu ne signalent rien : seule la lecture du bundle
+    livre le montre. Les bundles du jeu (models2 : 3,7 Go) sont hors
+    perimetre. Dependance optionnelle : sans UnityPy, le scan ne rend rien.
+    """
+    from .unity_bundles import (trouver_bundle, unitypy_available,
+                                materiaux_manquants)
+    if not unitypy_available():
+        return []
+    attendus: dict = {}
+    for nom, blk in _blocks_config(scenario).items():
+        m = _MODELE_BUNDLE_RE.match(blk["keys"].get("Model") or "")
+        if not m:
+            continue
+        bundle = trouver_bundle(m.group(1), [scenario])
+        if bundle is not None:      # le jeu resout `@bundle/<Nom>` par NOM de prefab
+            attendus.setdefault(bundle, {}).setdefault(
+                m.group(2).rsplit("/", 1)[-1], []).append((nom, blk["line"]))
+    out = []
+    for bundle, prefabs in attendus.items():
+        for prefab, vides in materiaux_manquants(bundle, set(prefabs)).items():
+            out.extend((b, l, f"prefab {prefab} : {vides} materiau(s) absent(s)")
+                       for b, l in prefabs[prefab] if vides)
+    return out
+
+
+# Graines de cristal dont la recette est CONSERVEE mais neutralisee
+# (`Target: ""`, comme RE2) — vecu 14/12 (baies hydroponiques Frontier).
+_CRISTAUX_NON_CRAFTABLES = ("CrystalsPyramidOrangeStage1", "CrystalStraightStage1")
+
+
+def scan_cristaux_semis(scenario: Path) -> list:
+    """[(template, ligne, cible)] des graines de cristal redevenues
+    craftables (`Target` non vide).
+
+    Vecu 14/12 (baies hydroponiques de Frontier) : les graines de cristal
+    orange et droite se plantaient sur un plot pour 1-2 minerais — inutile
+    et un contournement de la baie pentaxid. Leur recette est CONSERVEE
+    mais neutralisee (`Target: ""`, exactement le choix de RE2 sur ces
+    deux graines) ; ce controle verifie qu'elles le restent — une retouche
+    perdue (regeneration de Templates.ecf depuis la vanille, fusion...)
+    les rendrait recraftables au constructeur sans bruit."""
+    path = Path(scenario) / "Content" / "Configuration" / "Templates.ecf"
+    if not path.is_file():
+        return []
+    lignes = (path.read_bytes().decode("utf-8-sig", errors="replace")
+              .replace("\r\n", "\n").split("\n"))
+    out = []
+    for nom in _CRISTAUX_NON_CRAFTABLES:
+        for i, ln in enumerate(lignes):
+            if not re.match(r"\{\s*\+Template Name:\s*" + nom + r"\b", ln):
+                continue
+            fin = next((j for j in range(i + 1, len(lignes))
+                        if lignes[j].startswith("}")), i)
+            cible = next((l.strip() for l in lignes[i + 1:fin]
+                          if l.strip().startswith("Target:")), "")
+            if cible and cible != 'Target: ""':
+                out.append((nom, i + 1, cible))
+            break
     return out

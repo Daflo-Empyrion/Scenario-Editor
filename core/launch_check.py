@@ -971,6 +971,11 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                                      scan_ecf_valeurs_coupees,
                                      scan_dialogue_fonctions_manquantes,
                                      scan_dialogue_functions,
+                                     scan_dialogue_option_cap,
+                                     scan_dialogues_localisation,
+                                     scan_status_effect_references,
+                                     scan_status_effect_modify_contract,
+                                     scan_item_name_localisation,
                                      scan_dialogue_vars, scan_ecf_monoline,
                                      scan_hitpoints_type,
                                      scan_sector_composition,
@@ -978,6 +983,12 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                                      scan_sector_double_space,
                                      scan_pda_task_keys,
                                      scan_pda_reward_stack,
+                                     scan_resource_spawn_specs,
+                                     scan_pda_chapter_doublons,
+                                     scan_pda_action_contract,
+                                     scan_pda_csv_cles,
+                                     scan_pda_task_display,
+                                     scan_furnace_input_collisions,
                                      scan_poi_keys,
                                      scan_playfield_legacy_keys,
                                      scan_radial_band_units,
@@ -987,6 +998,9 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                                      scan_static_probability,
                                      scan_base_attack_stability,
                                      scan_custom_model_damage,
+                                     scan_plant_chain,
+                                     scan_bundle_prefab_materials,
+                                     scan_cristaux_semis,
                                      scan_dark_faction_palette)
     issues: list[LaunchIssue] = []
 
@@ -1687,6 +1701,147 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                     f"nom d'en-tete — le moteur ignore le groupe",
             fix="pointer le groupe vers un prefab dont l'en-tete porte un Name"))
 
+    # `SpawnResource` d'un POI citant une ressource absente du
+    # `RandomResources` du playfield : le moteur logue « No specification of
+    # random resource » et ne pose aucun gisement (vecu 11/12).
+    spawn_ko = scan_resource_spawn_specs(root)
+    if spawn_ko:
+        issues.append(LaunchIssue(
+            check="hygiene", path=spawn_ko[0][0], line=spawn_ko[0][1],
+            severity="warning",
+            message=f"{len(spawn_ko)} ressource(s) citee(s) par des "
+                    f"`SpawnResource` de POI sans specification dans "
+                    f"`RandomResources` ({', '.join(c[2] for c in spawn_ko[:3])}"
+                    f"{' ...' if len(spawn_ko) > 3 else ''}) : le moteur "
+                    f"alerte « No specification of random resource » et ne "
+                    f"pose aucun gisement",
+            fix="declarer la ressource dans `RandomResources` du playfield, ou "
+                "y poser une spec `CountMinMax: [ 0, 0 ]` pour taire l'alerte"))
+
+    # Doublons de ChapterTitle dans le PDA : cle unique du chargeur, le
+    # doublon leve au chargement du scenario (vecu 11/12, crash Dictionary).
+    doublons = scan_pda_chapter_doublons(root)
+    if doublons:
+        issues.append(LaunchIssue(
+            check="hygiene", path=doublons[0][0], line=doublons[0][1],
+            severity="error",
+            message=f"{len(doublons)} chapitre(s) PDA en DOUBLE "
+                    f"({', '.join(c[2] for c in doublons[:3])}"
+                    f"{' ...' if len(doublons) > 3 else ''}) : le chargeur PDA "
+                    f"construit un dictionnaire par titre de chapitre, le "
+                    f"doublon leve au chargement du scenario",
+            fix="un seul exemplaire de chaque chapitre : supprimer le "
+                "doublon dans Extras/PDA/PDA.yaml"))
+
+    # Menu de dialogue : le jeu n'affiche que les 12 premieres options, les
+    # suivantes sont invisibles SANS erreur (vecu 12/12 : la prime des
+    # archives en 13e position n'est jamais apparue).
+    trop = scan_dialogue_option_cap(root)
+    if trop:
+        issues.append(LaunchIssue(
+            check="hygiene", path=trop[0][0], line=trop[0][1],
+            severity="warning",
+            message=f"{len(trop)} dialogue(s) a plus de 12 options "
+                    f"({', '.join(d + ' : ' + str(nb) for _, _, d, nb in trop[:3])}"
+                    f"{' ...' if len(trop) > 3 else ''}) : le menu du jeu "
+                    f"n'affiche que les 12 premieres, sans aucune erreur",
+            fix="ramener le dialogue a 12 options maximum (deplacer les "
+                "entrees en trop dans un sous-menu atteignable)"))
+
+    # Localisation des dialogues Frontier : les textes sont des CLES
+    # resolues par langue via Dialogues.csv — une cle absente ou incomplete
+    # s'affiche BRUTE a l'ecran (les joueurs voient « fc_com_... »).
+    loc = scan_dialogues_localisation(root)
+    if loc:
+        issues.append(LaunchIssue(
+            check="hygiene",
+            path=str(root / 'Content' / 'Configuration' / 'Dialogues.csv'),
+            line=0, severity="error",
+            message=f"{len(loc)} cle(s) de dialogue absente(s) ou "
+                    f"incomplete(s) dans Dialogues.csv "
+                    f"({', '.join(c + ' : ' + mo for _, c, _, mo in loc[:3])}"
+                    f"{' ...' if len(loc) > 3 else ''}) : la cle s'affiche "
+                    f"brute en jeu pour la langue manquante",
+            fix="regenerer les consoles (regen_apps puis "
+                "console_traders.regen) : elles reecrivent les lignes "
+                "FR/EN/DE/RU de Dialogues.csv"))
+
+    # Contrat des actions PDA (client 1.20.1) : sans Description le chapitre
+    # est retire au chargement ; `InventoryContainsCountOfItem` sans Names
+    # fait un NRE a chaque evenement d'inventaire ; `ItemsPickedUp` avec
+    # Names ne progresse jamais (vecu 12/12, quete des artefacts).
+    contrat = scan_pda_action_contract(root)
+    mortes = [c for c in contrat if c[4] == "error"]
+    if mortes:
+        issues.append(LaunchIssue(
+            check="hygiene", path=mortes[0][0], line=mortes[0][1],
+            severity="error",
+            message=f"{len(mortes)} action(s) PDA MORTE(s) "
+                    f"({', '.join(c[2] + ' : ' + c[3] for c in mortes[:2])}"
+                    f"{' ...' if len(mortes) > 2 else ''})",
+            fix="respecter le contrat du Check : une action a toujours une "
+                "Description ; InventoryContainsCountOfItem porte Names "
+                "[Player] et un seul Types ; ItemsPickedUp ne porte jamais "
+                "Names"))
+    bruit = [c for c in contrat if c[4] != "error"]
+    if bruit:
+        issues.append(LaunchIssue(
+            check="hygiene", path=bruit[0][0], line=bruit[0][1],
+            severity="warning",
+            message=f"{len(bruit)} action(s) `InventoryContainsCountOfItem` "
+                    f"multi-Types ({', '.join(c[2] for c in bruit[:3])}"
+                    f"{' ...' if len(bruit) > 3 else ''}) : l'action marche, "
+                    f"mais le moteur logue « Cannot create ... action - please "
+                    f"use exactly one Type » a chaque activation",
+            fix="une action par type (elles s'activent en parallele dans une "
+                "tache non ordonnee), comme la tache vanille pda_OeWKKCG"))
+
+    # Cles `pda_*` citees par un chapitre et absentes du CSV : le PDA affiche
+    # la cle brute, sans erreur au log (vecu 12/12 : 66 cles).
+    cles = scan_pda_csv_cles(root)
+    if cles:
+        issues.append(LaunchIssue(
+            check="hygiene", path=cles[0][0], line=cles[0][1],
+            severity="error",
+            message=f"{len(cles)} cle(s) PDA absente(s) du CSV "
+                    f"({', '.join(c[2] for c in cles[:3])}"
+                    f"{' ...' if len(cles) > 3 else ''}) : le PDA affiche la "
+                    f"cle brute, sans aucune erreur au log",
+            fix="ajouter chaque cle citee dans Extras/PDA/PDA.csv "
+                "(le generateur des textes doit suivre le chapitre)"))
+
+    # Tache PDA qui affiche plus de 10 actions : une ligne par action dans le
+    # suivi HUD (vecu 12/12, quete des artefacts : 22 lignes).
+    longues = scan_pda_task_display(root)
+    if longues:
+        issues.append(LaunchIssue(
+            check="hygiene", path=longues[0][0], line=longues[0][1],
+            severity="warning",
+            message=f"{len(longues)} tache(s) PDA trop longue(s) sur le HUD "
+                    f"({', '.join(t + ' : ' + str(nb) + ' actions' for _, _, t, nb in longues[:3])}"
+                    f"{' ...' if len(longues) > 3 else ''}) : une ligne par "
+                    f"action dans le suivi HUD",
+            fix="DisplayTitle: false sur les actions a ne plus montrer : "
+                "elles restent evaluees et cochees dans la fenetre du PDA"))
+
+    # Map du four : deux templates Furn a entree unique + BaseItem sur la
+    # MEME entree = `Dictionary.Add` jette (DeployIcon), four casse au
+    # premier contact (vecu 11/12, evite de justesse sur la pierre).
+    four_ko = scan_furnace_input_collisions(root)
+    if four_ko:
+        issues.append(LaunchIssue(
+            check="hygiene", path=four_ko[0][0], line=four_ko[0][1],
+            severity="error",
+            message=f"{len(four_ko)} collision(s) d'ENTREE dans la map du "
+                    f"four ({', '.join(c[2] + ': ' + '+'.join(c[3]) for c in four_ko[:3])}"
+                    f"{' ...' if len(four_ko) > 3 else ''}) : un seul template "
+                    f"Furn a entree unique + BaseItem par item d'entree, sinon "
+                    f"`Dictionary.Add` leve a la construction de la map et le "
+                    f"four est casse",
+            fix="une seule conversion par item d'entree : viser des entrees "
+                "distinctes (roche specifique par minerai) ou retirer Furn "
+                "du Target des recettes en trop"))
+
     # Ecran F3 : 9 en-tetes de niveau maximum par categorie ; au-dela les
     # noeuds restent places mais les derniers en-tetes ne sont pas dessines
     # (vecu 04/12 : CV 11 niveaux -> 20/25 sans libelle, arbre « limite a 15 »).
@@ -1970,6 +2125,150 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
         issues.append(LaunchIssue(
             check="hygiene", path=chemin, line=0, severity=sev,
             message=message, fix=correctif))
+
+    # Status effects references mais non definis : un Buff consomme, une
+    # cure Debuff ou une reference interne (OnExpired, Mutex, Requires,
+    # Actions: buff()) sans bloc dans StatusEffects.ecf est ignore
+    # silencieusement — le buff ne s'applique jamais, sans erreur au log.
+    refs = scan_status_effect_references(root)
+    if refs:
+        issues.append(LaunchIssue(
+            check="hygiene", path=f"Content/Configuration/{refs[0][0]}",
+            line=refs[0][1], severity="warning",
+            message=f"{len(refs)} reference(s) a un status effect "
+                    f"inexistant ({', '.join(n + ' via ' + c for _, _, n, c in refs[:3])}"
+                    f"{' ...' if len(refs) > 3 else ''}) : le buff/cure ne "
+                    f"s'applique jamais, sans aucune erreur au log du jeu",
+            fix="definir le bloc { StatusEffect Name: ... } manquant ou "
+                "corriger le nom reference (les defs sont dans "
+                "StatusEffects.ecf)"))
+
+    # Contrat des childs Modify : sans Amount/SetValue/ModifyMaxValue le
+    # resolveur jette « Modify must have a ModifyMaxValue or Value
+    # property! » et avorte la lecture de StatusEffects.ecf — tous les
+    # effets suivants deviennent « Unknown temp effect » (vecu 13/12 :
+    # la cle « MaxModify » de l'en-tete documente n'existe pas cote
+    # moteur, la vraie est ModifyMaxValue).
+    modif_ko = scan_status_effect_modify_contract(root)
+    if modif_ko:
+        issues.append(LaunchIssue(
+            check="hygiene", path="Content/Configuration/StatusEffects.ecf",
+            line=modif_ko[0][0], severity="error",
+            message=f"{len(modif_ko)} child(s) Modify sans valeur "
+                    f"applicative ({', '.join(e + ' : ' + c for _, e, c in modif_ko[:2])}"
+                    f"{' ...' if len(modif_ko) > 2 else ''}) : « Modify must "
+                    f"have a ModifyMaxValue or Value property! » au "
+                    f"lancement, lecture du fichier avortee et effets "
+                    f"suivants « Unknown temp effect »",
+            fix="chaque child Modify porte Amount, SetValue ou "
+                "ModifyMaxValue (+ NumberOperationType: Flat|Factor pour "
+                "ModifyMaxValue — la doc dit Float, l'enum reel est Flat)"))
+    # Nom d'objet : le jeu resout la cle = le Name de l'item dans
+    # Extras/Localization.csv ; sans ligne, la CLE BRUTE s'affiche dans
+    # l'inventaire et le commerce (vecu 13/12 : 69 licences marchands).
+    noms = scan_item_name_localisation(root, vanilla_content)
+    if noms:
+        issues.append(LaunchIssue(
+            check="hygiene", path=f"Content/Configuration/{noms[0][0]}",
+            line=noms[0][1], severity="warning",
+            message=f"{len(noms)} objet(s) visible(s) sans nom localise "
+                    f"({', '.join(n + ' : ' + m for _f, _l, n, m in noms[:3])}"
+                    f"{' ...' if len(noms) > 3 else ''}) : le jeu affiche la "
+                    f"cle brute (« Frontier_Licence_X ») dans l'inventaire, "
+                    f"le commerce et les recettes",
+            fix="ajouter une ligne FR/EN/DE/RU pour chaque Name d'objet dans "
+                "Extras/Localization.csv (le fichier du scenario recouvre "
+                "celui du jeu : 0 cle de base ne doit manquer)"))
+
+    # Culture : `Next`/`OnHarvest` vers un bloc absent = plante qui ne pousse
+    # jamais ou recolte muette ; `FertileLevel` au-dessus de tout materiau =
+    # plante morte partout ; `SizeInBlocks` en dalle verticale = axes X,Y,Z
+    # confondus ; `GrowthTimeInfo` different de la chaine = infobulle de
+    # duree fausse. Aucune ligne au log, d'ou le scan (vecu 13/12).
+    plantes_ko = scan_plant_chain(root)
+    casses = [p for p in plantes_ko if p[1] in ("next", "onharvest")]
+    if casses:
+        issues.append(LaunchIssue(
+            check="hygiene", path="Content/Configuration/BlocksConfig.ecf",
+            line=0, severity="error",
+            message=f"{len(casses)} maillon(s) de culture casse(s) "
+                    f"({', '.join(f'{b} : {d}' for b, _c, d in casses[:4])}"
+                    f"{' ...' if len(casses) > 4 else ''}) : `Next`/`OnHarvest` "
+                    f"nomme un bloc absent — la plante reste au Stage1 ou la "
+                    f"recolte ne rend rien, sans une ligne au log",
+            fix="corriger le nom du maillon (nom exact du bloc) ; scan : "
+                "core/config_hygiene.py : scan_plant_chain"))
+    steriles = [p for p in plantes_ko if p[1] == "fertile"]
+    if steriles:
+        issues.append(LaunchIssue(
+            check="hygiene", path="Content/Configuration/BlocksConfig.ecf",
+            line=0, severity="warning",
+            message=f"{len(steriles)} culture(s) a `FertileLevel` plus haut "
+                    f"que tout materiau fertil du scenario "
+                    f"({', '.join(f'{b} : {d}' for b, _c, d in steriles[:4])}"
+                    f"{' ...' if len(steriles) > 4 else ''}) : la plante meurt "
+                    f"a la pose, meme sur sa parcelle dediee",
+            fix="monter `fertile_level` du materiau de parcelle dans "
+                "MaterialConfig.ecf (ou baisser le FertileLevel de la culture)"))
+    dalles = [p for p in plantes_ko if p[1] == "dalle"]
+    if dalles:
+        issues.append(LaunchIssue(
+            check="hygiene", path="Content/Configuration/BlocksConfig.ecf",
+            line=0, severity="warning",
+            message=f"{len(dalles)} culture(s) declaree(s) en dalle verticale "
+                    f"({', '.join(f'{b} : {d}' for b, _c, d in dalles[:4])}"
+                    f"{' ...' if len(dalles) > 4 else ''}) : cage de pose "
+                    f"verticale et fantome couche en jeu",
+            fix="`SizeInBlocks` se lit X,Y,Z : une empreinte 3x3 d'un bloc de "
+                "haut s'ecrit \"3,1,3\""))
+    durees = [p for p in plantes_ko if p[1] == "growthinfo"]
+    if durees:
+        issues.append(LaunchIssue(
+            check="hygiene", path="Content/Configuration/BlocksConfig.ecf",
+            line=0, severity="warning",
+            message=f"{len(durees)} culture(s) ajoutee(s) a infobulle de duree "
+                    f"fausse ({', '.join(f'{b} : {d}' for b, _c, d in durees[:4])}"
+                    f"{' ...' if len(durees) > 4 else ''}) : `GrowthTimeInfo` "
+                    f"differe de la somme des `GrowthRate` de la chaine — la "
+                    f"pousse reelle dure GrowthRate minutes par stade",
+            fix="aligner : un stade dure `GrowthRate` minutes, et "
+                "`GrowthTimeInfo` doit etre la somme des `GrowthRate` de la "
+                "chaine"))
+
+    # Bundle DU SCENARIO : un prefab qui garde un emplacement de materiau
+    # vide. Vecu 13/12 (baies hydroponiques) : deux materiaux Unity crees
+    # sous le meme nom — le second EFFACE le premier, deja reference ; la
+    # piece ne se dessine pas et ni le build Unity ni le jeu ne le disent.
+    vides = scan_bundle_prefab_materials(root)
+    if vides:
+        issues.append(LaunchIssue(
+            check="hygiene", path="SharedData/Content/Bundles", line=0,
+            severity="warning",
+            message=f"{len(vides)} bloc(s) dont le prefab du bundle a un "
+                    f"materiau absent ({', '.join(f'{b} ({d})' for b, _l, d in vides[:4])}"
+                    f"{' ...' if len(vides) > 4 else ''}) : la piece ne se "
+                    f"dessine pas, sans erreur au chargement",
+            fix="reconstruire le bundle en donnant un nom UNIQUE a chaque "
+                "materiau (texture, teinte, mode) : une recreation sous un "
+                "nom pris efface l'asset deja reference ; scan : "
+                "core/config_hygiene.py : scan_bundle_prefab_materials"))
+
+    # Graines de cristal orange/droite : recette conservee, non craftables
+    # (`Target: ""`, comme RE2) — vecu 14/12 : elles se plantaient sur un
+    # plot pour 1-2 minerais, un contournement de la baie pentaxid.
+    cristaux = scan_cristaux_semis(root)
+    if cristaux:
+        issues.append(LaunchIssue(
+            check="hygiene", path="Content/Configuration/Templates.ecf",
+            line=0, severity="warning",
+            message=f"{len(cristaux)} graine(s) de cristal redevenue(s) "
+                    f"craftable(s) ({', '.join(f'{n} : {c}' for n, _l, c in cristaux)})"
+                    f" : le semis sur plot rend 1-2 minerais et contourne la "
+                    f"baie pentaxid (creee pour ca)",
+            fix="rendre la recette a `Target: \"\"` (conservee mais non "
+                "craftable, comme RE2) — retouche : "
+                "C:/Dev/_frontier_tools/serre_hydro.py (_retoucher_cristaux) ; "
+                "scan : core/config_hygiene.py : scan_cristaux_semis"))
     return issues
 
 
@@ -2450,4 +2749,51 @@ def run_launch_checks(scenario_root: Path, vanilla_content: str = "") -> list[La
     for issue in issues:
         if not issue.fix:
             issue.fix = _FIX_MODULES.get(issue.check, "")
+    return issues
+
+
+def check_save_pda(scenario_root: Path, save_dir: Path) -> list[LaunchIssue]:
+    """Bilan PDA d'une SAUVEGARDE existante, a lancer avant de la recharger.
+
+    Le jeu charge `Saves/Games/<partie>/PDA/` (copie faite a la creation) et
+    non le scenario, et il reutilise l'etat des chapitres stocke dans le
+    `.ply` du joueur : une tache ou une action dont le titre a change n'a plus
+    d'ActionState. Vecu 12/12 (quete des artefacts de Frontier-FR) : six
+    lancements perdus, « No ActionState found for action ... -- PDA updated? »
+    puis NRE dans la fenetre du PDA a chaque chargement.
+    """
+    from core.config_hygiene import scan_pda_saved_state
+
+    scenario_pda = Path(scenario_root) / "Extras" / "PDA" / "PDA.yaml"
+    save_dir = Path(save_dir)
+    issues: list[LaunchIssue] = []
+    if not scenario_pda.is_file():
+        return issues
+    pda = save_dir / "PDA" / "PDA.yaml"          # celle que le jeu charge
+    if pda.is_file() and pda.read_bytes() != scenario_pda.read_bytes():
+        issues.append(LaunchIssue(
+            check="save", path=str(pda), line=0, severity="warning",
+            message="cette sauvegarde charge SA copie du PDA, differente de "
+                    "celle du scenario : modifier le scenario ne change rien "
+                    "a cette partie",
+            fix="nouvelle partie pour tester le scenario, ou recopier "
+                "Extras/PDA/ dans la sauvegarde SANS changer les titres des "
+                "taches et actions des chapitres deja actives"))
+    if not pda.is_file():
+        pda = scenario_pda
+    for ply in sorted((save_dir / "Players").glob("*.ply")):
+        obsoletes = scan_pda_saved_state(pda, ply)
+        if obsoletes:
+            issues.append(LaunchIssue(
+                check="save", path=str(ply), line=0, severity="error",
+                message=f"{len(obsoletes)} tache(s)/action(s) PDA sans etat "
+                        f"chez ce joueur ({', '.join(c[0] + '/' + c[1] for c in obsoletes[:3])}"
+                        f"{' ...' if len(obsoletes) > 3 else ''}) : le moteur "
+                        f"cherche l'etat par le hash du titre, le log dit "
+                        f"« No ActionState found ... -- PDA updated? » puis la "
+                        f"fenetre du PDA leve un NRE tant que le chapitre est "
+                        f"actif",
+                fix="repartir d'une nouvelle partie : l'etat d'un chapitre "
+                    "active vit dans le .ply du joueur, un titre de tache ou "
+                    "d'action change ne s'y recolle pas"))
     return issues

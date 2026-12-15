@@ -26,6 +26,27 @@ systeme de securite qui preserve tes scenarios d'origine.
 Documentation complete : `wiki_app_fr.md` (ou `wiki_app_en.md`), consultables
 aussi depuis le menu Aide de l'application.
 
+> **Nouveautes 2.12.0 — controles pre-lancement : PDA, effets, cultures, modeles ; sauvegarde verifiee** :
+> le bilan couvre desormais le **PDA** (deux chapitres de meme titre = crash
+> au chargement ; action sans `Description`, `InventoryContainsCountOfItem`
+> sans `Names`, `ItemsPickedUp` avec `Names` ; cle `pda_*` absente du CSV ;
+> tache de plus de 10 actions dans le suivi HUD), les **effets** (child
+> `Modify` sans valeur = crash au lancement — la cle est `ModifyMaxValue` ;
+> reference a un status effect inexistant = buff ignore), le **nom des
+> objets** sans ligne FR/EN/DE/RU, les **cultures** (`Next`/`OnHarvest` vers
+> un bloc absent = erreur ; `FertileLevel` hors de portee, `SizeInBlocks`
+> sur le mauvais axe, `GrowthTimeInfo` faux = avertissements), les
+> **modeles du scenario** (prefab avec emplacement de materiau vide : la
+> piece ne se dessine pas), les **graines de cristal** redevenues
+> craftables, la **map du four** (deux recettes sur la meme entree = four
+> casse) et les **gisements** de POI (`SpawnResource` sans specification).
+> Les **dialogues** Frontier sont controles : 12 options affichees maximum
+> au menu, cles presentes dans `Dialogues.csv`. Les pages d'aide et les
+> dialogues des consoles generees existent en FR/EN/DE/RU, et le nom des
+> licences marchands ne s'affiche plus en cle brute.
+> `tools/prelaunch_check.py --save` verifie une **sauvegarde** existante
+> avant de la recharger (etat PDA du joueur).
+
 > **Nouveautes 2.11.0 — controles pre-lancement renforces, passe « realisme IA » stabilisee** :
 > trois controles de plus portent sur la configuration du scenario ouvert, quel
 > qu'il soit : un **`LootList` de bloc** qui pointe vers un conteneur
@@ -299,13 +320,39 @@ Un bouton, une reponse : **le jeu va-t-il charger ton scenario ?**
   entre allies) et transport d'attaque a moins de 12 points — les deux
   amplificateurs du « ArgumentNullException … key » en boucle en jeu
 - **Dialogues et ECF** : appels de fonctions nus, cles dupliquees, etats ou
-  fonctions manquants, blocs non refermes, valeurs ECF coupees
+  fonctions manquants, blocs non refermes, valeurs ECF coupees, menu de plus
+  de 12 options (les suivantes sont invisibles, sans erreur), cle de dialogue
+  sans ligne FR/EN/DE/RU dans `Dialogues.csv` (cle brute affichee)
 - **PDA, secteurs, POI** : activations sans cible, cles de niveau tache,
   en-tete de galaxie, composition des secteurs, POI spatiaux multiples, POI
-  sans prefab, `Probability` invalide
+  sans prefab, `Probability` invalide, deux chapitres de meme titre, contrat
+  des actions (`Description`, `Names` des checks d'inventaire,
+  `ItemsPickedUp`), cles `pda_*` absentes du CSV, tache de plus de 10
+  actions dans le suivi HUD
 - **Localisation et decor** : cles `Info:` de blocs Frontier manquantes, et
   **decorations de biome rendues visibles** (crash garanti au chargement du
   playfield)
+- **Effets et noms d'objets** : reference a un status effect inexistant
+  (buff ignore en silence), child `Modify` sans valeur applicable (crash
+  au lancement, la cle est `ModifyMaxValue` — pas « MaxModify »), et nom
+  d'objet visible sans ligne FR/EN/DE/RU (cle brute affichee en jeu)
+- **Cultures** : maillon `Next`/`OnHarvest` vers un bloc absent (la plante ne
+  pousse jamais ou la recolte ne rend rien), `FertileLevel` hors de portee du
+  scenario, encombrement ecrit sur le mauvais axe (`SizeInBlocks` se lit
+  X,Y,Z), duree de pousse affichee differente de la chaine de croissance
+- **Modeles du scenario** : prefab d'un bundle maison qui garde un
+  emplacement de materiau vide — la piece ne se dessine pas (asset Unity
+  efface par une recreation sous le meme nom), aucune erreur au chargement
+- **Graines de cristal** : une graine dont la recette est neutralisee
+  (`Target: ""`) qui redevient craftable est signalee (elle se semerait
+  a nouveau sur un plot)
+- **Four et gisements** : deux recettes de four a entree unique sur la meme
+  entree (`Dictionary.Add` leve, four casse au premier contact),
+  `SpawnResource` de POI citant une ressource sans specification dans
+  `RandomResources` (aucun gisement pose)
+- **Sauvegarde** : `prelaunch_check --save` controle une sauvegarde existante
+  avant de la recharger (copie du PDA differente du scenario, titre de
+  tache/action change : « No ActionState found » puis NRE au chargement)
 - **Ressources en tension** : la politique de regeneration des POI est
   controlee (un POI qui revient au lieu de se recuperer une fois rend les
   ressources infinies) — l'alerte nomme la passe a relancer
@@ -424,6 +471,26 @@ its own), and a safety system that preserves your original scenarios.
 Full documentation: `wiki_app_en.md` (or `wiki_app_fr.md`), also available
 from the application's Help menu.
 
+> **What's new in 2.12.0 — pre-launch checks: PDA, effects, crops, models; save games verified**:
+> the check now covers the **PDA** (two chapters with the same title = crash
+> at load; an action without `Description`, `InventoryContainsCountOfItem`
+> without `Names`, `ItemsPickedUp` with `Names`; a `pda_*` key missing from
+> the CSV; a task with more than 10 HUD actions), **effects** (a `Modify`
+> child with no value = crash at launch — the key is `ModifyMaxValue`; a
+> reference to a missing status effect = silently ignored buff), **item
+> names** without an FR/EN/DE/RU row, **crops** (`Next`/`OnHarvest` to a
+> missing block = error; unreachable `FertileLevel`, `SizeInBlocks` on the
+> wrong axis, wrong `GrowthTimeInfo` = warnings), **scenario models** (a
+> prefab with an empty material slot: the part does not render), **crystal
+> seeds** that became craftable again, the **furnace map** (two recipes on
+> the same input = broken furnace) and POI **resource deposits**
+> (`SpawnResource` with no spec). Frontier **dialogues** are checked: 12
+> menu options maximum, keys present in `Dialogues.csv`. Generated-console
+> help pages and dialogues now exist in FR/EN/DE/RU, and trader licence
+> names no longer show as raw keys. `tools/prelaunch_check.py --save` also
+> verifies an existing **save game** before reloading it (the player's PDA
+> state).
+
 > **What's new in 2.11.0 — stronger pre-launch checks, stabilised AI realism pass**:
 > three more checks apply to the configuration of whichever scenario is open:
 > a block **`LootList`** pointing at a missing container (or an unknown
@@ -433,8 +500,7 @@ from the application's Help menu.
 > amplifiers** (non-zero `FriendAlertRadius`, attack transport under 12
 > points). The dialogue check now accepts API interface return types
 > (`IStructure`, `IContainer`…) instead of flagging them as bare calls. The AI
-> realism pass no longer writes `FriendAlertRadius`: the engine default is the
-> stable value.
+> realism pass no longer writes `FriendAlertRadius`: the stable value.
 
 > **What's new in 2.10.1 — per-family balancing and a guided production sync**:
 > every balancing rule now accepts **a value per family** ("Families…" button,
@@ -683,13 +749,39 @@ One button, one answer: **is the game going to load your scenario?**
   allies) and an attack transport below 12 points — the two amplifiers of
   the in-game looping “ArgumentNullException … key”
 - **Dialogues and ECF**: bare function calls, duplicate keys, missing states
-  or functions, unclosed blocks, truncated ECF values
+  or functions, unclosed blocks, truncated ECF values, a menu with more than
+  12 options (the rest never shows, with no error), a dialogue key with no
+  FR/EN/DE/RU row in `Dialogues.csv` (raw key displayed)
 - **PDA, sectors, POIs**: activations with no target, task-level keys, galaxy
   header, sector composition, multiple space POIs, POI without prefab,
-  invalid `Probability`
+  invalid `Probability`, two chapters with the same title, the action
+  contract (`Description`, inventory-check `Names`, `ItemsPickedUp`), `pda_*`
+  keys missing from the CSV, a task with more than 10 HUD actions
 - **Localisation and decor**: missing `Info:` keys on Frontier blocks, and
   **biome decorations made visible** (guaranteed crash when the playfield
   loads)
+- **Effects and item names**: a reference to a status effect that does
+  not exist (silently ignored buff), a `Modify` child with no usable
+  value (crash at launch — the key is `ModifyMaxValue`, not
+  “MaxModify”), and a visible item name with no FR/EN/DE/RU row (raw
+  key shown in game)
+- **Crops**: a `Next`/`OnHarvest` link to a missing block (the plant never
+  grows or the harvest yields nothing), a `FertileLevel` no material can
+  reach, a footprint written on the wrong axis (`SizeInBlocks` reads X,Y,Z),
+  a displayed growth time that differs from the growth chain
+- **Scenario models**: a custom-bundle prefab that keeps an empty material
+  slot — the part does not render (Unity asset wiped by a same-name
+  recreation), no error at load time
+- **Crystal seeds**: a seed whose recipe is neutralized (`Target: ""`)
+  that becomes craftable again is flagged (it would be plantable on a
+  plot again)
+- **Furnace and deposits**: two single-input furnace recipes on the same
+  input (`Dictionary.Add` raises, furnace broken on first use), a POI
+  `SpawnResource` naming a resource with no spec in `RandomResources`
+  (no deposit is placed)
+- **Save game**: `prelaunch_check --save` checks an existing save before
+  reloading it (a PDA copy that differs from the scenario, a changed
+  task/action title: "No ActionState found" then NRE at load)
 - **Resource tension**: the POI regeneration policy is checked (a POI that
   comes back instead of being salvaged once makes resources infinite) — the
   alert names the pass to re-run

@@ -2618,3 +2618,405 @@ de `resources.assets`) et `scan_poi_group_blueprints` (erreur).
 - **Logique d'attaque cote binaire** : introuvable dans le client
   (`Empyrion.exe`, `Assembly-CSharp*.dll` : 0 occurrence de
   `SpawnUnitsForAttack`) — elle vit cote serveur.
+
+
+## Dialogues : les textes sont des CLES resolues par langue via Dialogues.csv
+
+- **SYMPTOME** : changer la langue du jeu ne traduit pas les consoles —
+  titres, textes et options restent dans la langue d'ecriture du scenario
+  (chez nous : francais) pour tous les joueurs.
+- **CAUSE** : les textes de dialogue etaient en LITTERAL dans
+  `Dialogues.ecf`. Le mecanisme du jeu (prouve 13/12 dans la vanille) :
+  `Dialogues.ecf` reference des CLES (`df_dlg_xxx`) resolues par langue
+  via `Content/Configuration/Dialogues.csv` (colonnes English, Deutsch,
+  Francais, Russian...). Les expressions `{Player.Credit}` et
+  `{Frontier_*}` sont evaluees APRES la resolution (la vanille embarque
+  `{PlayerName}` dans ses valeurs).
+- **CORRECTIF** : les regenerateurs (console_apps, console_traders) posent
+  des cles `fa_*`/`fc_*` (gabarits FR/EN/DE/RU dans
+  `core/dialogues_i18n.py`) et ecrivent les lignes CSV. Contrôle :
+  `scan_dialogues_localisation` (prelaunch, erreur si une cle est absente
+  ou si une des 4 langues est vide).
+- **PIEGES** : (a) un gabarit COURT termine par un placeholder avale les
+  valeurs longues qui finissent pareil (com_inv_titre vs la facture
+  entiere) — le matcheur garde donc le PLUS LONG gabarit qui matche ;
+  (b) le `
+` des valeurs ECF est un backslash-n LITTERAL (2 caracteres),
+  pas un saut de ligne reel ; (c) les noms de marchands (NPCName) restent
+  litteraux : ce sont des noms propres.
+
+- **Pas de stat « dégâts » dans les status effects (13/12)** — un sérum
+  « +X % dégâts » est impossible.
+  - **SYMPTÔME** : demande de sérum +dégâts 15 min ; aucune clé du
+    fichier ne permet de l'écrire, et une clé inventée serait ignorée
+    sans erreur.
+  - **CAUSE** : les childs `Modify` ne connaissent que 7 stats (health,
+    food, oxygen, stamina, speedmodifier, radiation, temperature —
+    en-tête documenté de StatusEffects.ecf vanille 1.20 ; le corpus RE2
+    n'en utilise aucune autre). Les dégâts d'arme vivent dans
+    ItemsConfig/DamageMultiplierConfig, pas dans les buffs.
+  - **CORRECTIF** : remplacer par ce que les stats savent faire — santé
+    max via `ModifyMaxValue` + `NumberOperationType: Factor` (la barre
+    est agrandie ET remplie à l'emploi), vitesse via
+    `Stat: speedmodifier` + `SetValue` + `Type: speedmodifier`
+    (seule stat où SetValue est fiable, doc vanille), régén via
+    `Amount`/`Rate` sur health. Contrôles : `scan_status_effect_references`
+    (prelaunch, avertissement) attrape toute référence à un effet non
+    défini (Buff consommé, cure Debuff, OnExpired, Mutex, Requires,
+    Evolves, Actions: buff()/debuff()) — donnée ignorée silencieusement
+    sinon ; `scan_status_effect_modify_contract` (erreur) le crash
+    ci-dessous.
+
+- **La clé des childs Modify est `ModifyMaxValue`, pas `MaxModify`
+  (13/12, crash au lancement)**.
+  - **SYMPTOME** : au lancement, « System.Exception: Modify must have a
+    ModifyMaxValue or Value property! » dans OptionsResolver.JoinDrive,
+    puis « Unknown temp effect » pour TOUS les effets définis après le
+    bloc fautif (lecture avortée).
+  - **CAUSE** : l'en-tête documenté de StatusEffects.ecf nomme la clé
+    « MaxModify » — c'est un nom de doc, pas une clé ECF. Le resolveur
+    cherche `ModifyMaxValue` (ou `Value`). Deuxième mensonge de la doc :
+    l'enum est `Flat` (absolu) ou `Factor` (multiplicateur), pas « Float »
+    — le corpus RE2 n'utilise que Flat, la doc cite Factor dans ses
+    exemples (-500 +Flat, -1 +Factor).
+  - **CORRECTIF** : `ModifyMaxValue: 1.25` + `NumberOperationType:
+    Factor` = santé max +25 % (barre agrandie ET remplie). Contrôle :
+    `scan_status_effect_modify_contract` (prelaunch, erreur) — child
+    Modify sans Amount/SetValue/ModifyMaxValue/Value = le crash exact
+    ci-dessus, attrapé avant lancement.
+
+
+## Cultures (PlantGrowing) : trois contraintes qui ne sont pas dans le bloc
+
+Verifie le 13/12/2026 (client 1.20, config vanilla + chargement reel).
+
+- **La lumiere est obligatoire, et ce n'est pas une cle de config.**
+  - **SYMPTOME** : une culture placee dans un local ferme et non eclaire
+    reste a son stade ; le panneau du bloc affiche « la plante ne pousse
+    pas : lumiere ».
+  - **CAUSE** : le tick commun des plantes (classe de base de TOUS les
+    blocs `PlantGrowing`) cherche dans la couche **3x3 directement
+    au-dessus** de la plante un bloc emetteur de lumiere **allume**. Aucun
+    bloc vanilla ne declare `LightLevelGrow` / `LightLevelStay` : les
+    seuils sont ceux du code.
+  - **CORRECTIF** : eclairer la parcelle — une lampe de plafond couvre
+    jusqu'a 9 plants (elle doit etre dans la cellule au-dessus, pas 5
+    blocs plus haut). Les cles `LightLevelGrow`/`LightLevelStay` a 0
+    exempteraient une culture (jamais utilisees par la vanille, a tester).
+    Le meme tick borne aussi une valeur numerique autour de la plante a
+    `15..35` (temperature) : trop chaud ou trop froid bloque aussi.
+- **La fertilite vient du MATERIAU du bloc support, pas du bloc.**
+  - **SYMPTOME** : une culture exigeant `FertileLevel: 15` meurt a la pose
+    partout, y compris sur une parcelle dediee, si le materiau n'est pas
+    declare.
+  - **CAUSE** : le jeu lit `fertile_level` de la matiere du bloc SOUS la
+    plante (`MaterialConfig.ecf`) : `fertile` = 10 (le seul bloc qui le
+    porte est `GrowingPot`), `fertilelow` = 4, dirt/sand = 2, grass/stone
+    = 1 ; les cultures vanilla demandent 3-5. Un materiau dedie
+    (`hydro`, 20) est donc le seul verrou propre pour une parcelle endgame.
+  - **CORRECTIF** : declarer la matiere dans le `MaterialConfig` du
+    scenario et garder `FertileLevel` <= son `fertile_level`. Contrôle :
+    `scan_plant_chain` (prelaunch, avertissement).
+- **La croissance ne tourne que playfield charge.**
+  - **SYMPTOME** : une culture « 2 h » ne mûrit jamais si le joueur quitte
+    la planete entre deux sessions.
+  - **CAUSE** : `GrowthRate` est en minutes, mais l'horloge du jeu est le
+    compteur de ticks du playfield (20 Hz), remis a zero a chaque
+    chargement ; la progression est un compteur entier par bloc, sauvegarde
+    avec le playfield. Le client ne tient qu'UN playfield : passer en
+    orbite decharge la planete et fige tout.
+  - **CORRECTIF** : exprimer les cycles en **temps de jeu passe sur la
+    planete de la base** (45-60 min pour un retour a la base), jamais en
+    heures reelles. Aucun dispositif de recolte automatique n'existe : la
+    recolte est manuelle, une interaction par plant.
+
+## Bloc place dans l'arbre technologique sans Template
+
+- **SYMPTOME** : « No template found for <Bloc> » puis NRE
+  `ConfigTree.FormatMenu` — l'arbre technologique ne se charge plus.
+- **CAUSE** : un bloc qui porte `TechTreeNames` + `UnlockLevel` mais qu'aucun
+  Template du scenario ne produit n'a pas de recette : l'arbre ne sait pas
+  le dessiner (vecu 13/12 sur `Frontier_BacHydro`, oublie avant le premier
+  passage prelaunch).
+- **CORRECTIF** : donner au bloc un `+Template Name: <Bloc>` (ou le masquer
+  avec `TechTreeNames: Hidden`). Attrape par le prelaunch, controle
+  `engine (arbre technologique)`.
+- A NOTER : la plage d'Ids 0-255 est reservee au TERRAIN par le header
+  officiel, mais le scenario porte deja des blocs non-terrain en 136-145
+  (consoles Frontier, trophees) qui fonctionnent en jeu depuis des
+  semaines. Les nouveaux blocs evitent la plage par prudence
+  (`Frontier_BacHydro` et cultures en 783-789).
+
+## Bloc de la baie hydroponique : deux regles du chargeur (13/12)
+
+- **Un materiau de RE2 n'existe pas chez nous.**
+  - **SYMPTOME** : prelaunch en erreur, « Block 783 references a not existing
+    material 'Device' » — le bloc est rejete au chargement.
+  - **CAUSE** : le modele de baies de RE2 (`Eden_Hydroponics*`) porte
+    `Material: Device`, un materiau defini par le `MaterialConfig` de RE2,
+    pas par la vanille. Copier le bloc sans sa matiere casse le chargement.
+  - **CORRECTIF** : `Material: metallight` (celui des consoles Frontier) ou
+    toute matiere du `MaterialConfig` charge. Attrape par le prelaunch,
+    controle `engine (chargeur blocs)`.
+- **Dans l'arbre, le niveau de l'enfant doit depasser celui du parent.**
+  - **SYMPTOME** : avertissement « Item unlock level of higher tier <= lower
+    tier » ; le noeud enfant peut ne pas se deverrouiller.
+  - **CAUSE** : `TechTreeParent` + `UnlockLevel` egaux (25/25) : l'arbre
+    suppose un palier superieur pour l'enfant (paliers 1/3/5/7/10/12/15/20/25,
+    au-dela parent+1).
+  - **CORRECTIF** : parent 20 (`Frontier_BaieVide`), enfants 25
+    (`Frontier_BaieXeno`, `Frontier_BaieSpore`).
+
+## Baie hydro de RE2 : le mecanisme, et ce qu'on ne peut pas emprunter
+
+- **Mecanisme** (lu dans `C:/Dev/RE2-FR`, blocs `Eden_Hydroponics*`) : la
+  baie EST la culture. `Eden_HydroponicsEmpty` (deco, 3x1x3) sert
+  d'ingredient et d'etat d'echec ; `Eden_HydroponicsGrain`
+  (`Class: PlantGrowing`, `FertileLevel: 3`, `OnDeath: Empty`) pousse vers
+  `...GrainGrown` (`Class: CropsGrown`, `OnHarvest: Grain`, `OnDeath: Empty`).
+  Recettes : baie vide = 9 GrowingPot + fibre/ventilo/engrais/metal/verre ;
+  baie ensemencee = 1 baie vide + 9 WaterJug + 9 OxygenBottleLarge +
+  **9 blocs de graines vanilla** (`CornStage1`). `EnergyIn: 20`,
+  `CPUIn: 25`, `Voxelize: false`.
+- **Ce qu'on ne peut pas prendre** : les modeles
+  (`@eden_blockmodels/Eden_Hydroponics2*`) sont dans un **bundle DLC** absent
+  de l'installation de base (`Content/Bundles` ne contient que `models` et
+  `models2`). Il faut donc nos propres prefabs : `BaieBuilder.cs`
+  (Unity 2022.3.62f2, `-executeMethod BaieBuilder.Build`) construit une cuve
+  1x2x1 en verre (Standard transparent) avec la plante dedans, et reconstruit
+  `frontier_blockmodels` en conservant les prefabs existants.
+- **Regle d'origine** : une cuve 1x2x1 va de **Y -0,5 a 1,5**, centree en X
+  et Z sur la cellule racine (mesure sur `FuelTankMSLarge`), collider
+  `center (0, 0.5, 0)` `size (1, 2, 1)`.
+
+## Culture : la lumiere est lue AU-DESSUS DE LA CELLULE RACINE
+
+- **SYMPTOME** (vecu 13/12, baies hydroponiques) : une lampe de culture
+  posee au plafond, juste au-dessus du bloc, et le jeu repond quand meme
+  « les plantes ne peuvent pas pousser car il n'y a pas assez de lumiere ».
+- **CAUSE** : le controle de lumiere du tick des plantes balaie la couche
+  3x3 **au-dessus de la cellule racine du bloc** (`pos + (i, +1, j)`). Pour
+  un bloc de **2 cellules de haut** (`SizeInBlocks: "1,2,1"`), cette couche
+  est la MOITIE SUPERIEURE DU BLOC LUI-MEME : aucune lampe de plafond ne
+  peut la satisfaire, quel que soit l'emplacement.
+- **CORRECTIF** : un bloc de culture doit tenir sur **1 cellule de haut**
+  (`1,1,1`) pour que la cellule au-dessus soit libre — c'est la geometrie
+  des baies Eden de RE2 (`3,1,3`). Autre issue : `LightLevelGrow: 0` +
+  `LightLevelStay: 0` sur le bloc (exempte de lumiere, a tester).
+
+## Bloc multi-cellules : `SizeInBlocks` se lit X,Y,Z (13/12)
+
+- **SYMPTOME** (vecu 13/12, baies hydroponiques) : la baie devait reserver
+  3x3 au sol et 1 de haut ; en jeu le **cage bleu de pose est une dalle
+  verticale** (3 de haut, 1 de profond) et une rotation couche le fantome.
+- **CAUSE** : la cle se lit **X,Y,Z**. `"3,3,1"` = 3 de large, **3 de haut**,
+  1 de profond. Une empreinte 3x3 d'un bloc de haut est `"3,1,3"`.
+- **CORRECTIF** : la hauteur va en deuxieme. Controle `scan_plant_chain`,
+  code `dalle` (avertissement) : culture de plus d'un de haut avec un seul
+  de large ou de profond. Les plantes vanilla volumineuses (`3,2,3`,
+  `2,2,2`, `1,3,1`) ne sont pas touchees.
+- **Ou tombe le modele** (verifie contre le chargement reel du jeu : prefabs
+  vanilla `Ramp3x3x1` et generateur de gravite 2x2x2) : le moteur pose le
+  **pivot du prefab au centre de sa cellule racine**, cellule du bas.
+  Taille impaire en X/Z : c'est la cellule centrale de l'emprise, un modele
+  centree sur son pivot tombe au centre (rampe 3x3x1 : maillage X -1,5..1,5).
+  Taille paire : la cellule racine est un coin de l'emprise, le modele
+  vanilla est decale de -0,5 sur son pivot.
+
+## Cylindre Unity : la tranche enroule TOUTE la texture ; il est plein (13/12)
+
+- **SYMPTOME** : plaque de la console + marque Frontier posees sur le
+  disque bas d'une cuve — rendu noir laque avec trainees orange, aucune
+  marque lisible ; la terre du fond de culture reste invisible (disque blanc
+  epais).
+- **CAUSE** : sur le cylindre de `GameObject.CreatePrimitive(Cylinder)` la
+  tranche mappe la texture ENTIERE autour (ici 6,16 unites de tour sur 0,24
+  de haut) et les faces rondes la reprennent en projection : une marque
+  devient une trainee. Et le cylindre est PLEIN : un « anneau » fait ainsi
+  recouvre le disque qu'il est cense entourer.
+- **CORRECTIF** (`BaieBuilder.cs`) : maillage derive **une seule fois**
+  (`MaillageBande` — un asset recree par prefab laisse des references
+  mortes) ou les triangles non plans en Y — la tranche — recoivent u = angle,
+  v = hauteur ; la texture est une bande (1024x256) tournant autour. La terre
+  depasse l'anneau de 0,03. Les sommets de la tranche sont a la meme hauteur
+  que ceux des faces rondes : les reconnaitre par les triangles, pas par `y`.
+- **Limite vecue ensuite** : du TEXTE sur une bande circulaire est flou (peu
+  de pixels par marque) — voir la section suivante.
+
+## Texture de texte : trois causes de flou (13/12)
+
+- **SYMPTOME** : le wordmark FRONTIER pose 4 fois autour de la tranche du
+  socle est « legerement flou » en jeu.
+- **CAUSE** : (1) **sous-echantillonnage** — 2048 px pour un tour de 6,16
+  unites laissent 209 px de large a un wordmark vu ~390 px a l'ecran ;
+  (2) texture **comprimee par blocs** (DXT1 par defaut) : les bords des
+  lettres s'abiment ; (3) **pas d'anisotropie** (`anisoLevel` 1) sur une
+  surface vue en biais.
+- **CORRECTIF** (`BaieBuilder.cs`) : le texte sur une **plaque dediee face
+  au regard** (1024x256 pour 0,90x0,225 unite), debout sur le couvercle — a
+  plat, elle ne se lirait qu'a la verticale ; `TextureImporter` :
+  `textureCompression = Uncompressed`, `anisoLevel = 8` ; lettres
+  redessinees par sur-echantillonnage x8 + seuil
+  (`baie_textures.py : wordmark`). Verifie dans le bundle :
+  `tex_baie_plaque` = RGB24, aniso 8.
+
+## `Place: Free` : rotation libre, l'orientation posee n'est pas celle de l'apercu (13/12)
+
+- **SYMPTOME** (vecu 13/12, baies hydroponiques) : le fantome montre la
+  plaque FRONTIER face au joueur ; une fois posee, la baie a pivote d'un
+  quart de tour — pour une baie et pas pour une autre, alors que config et
+  modeles sont identiques (verifie : transforms des prefabs egaux).
+- **CAUSE** : `Place: Free`. Documentation du BlocksConfig vanilla :
+  « device is previewed like it is set up in unity. All axis rotation
+  possible » — l'orientation du bloc pose depend de l'etat de rotation au
+  moment de la pose, pas seulement de l'apercu. Le mode avait aussi permis
+  un fantome couche (rotation autour d'un axe horizontal).
+- **CORRECTIF** : `Place: NoRotation` (« device cannot be rotated ») sur un
+  bloc qui n'a pas a tourner : fantome = bloc pose, toujours l'orientation
+  du prefab. Les trois modes documentes : `NoRotation`, `Face` (se colle a
+  la surface visee, rotation autour de X seulement), `Free` ; sans `Place:`,
+  alignement et orientation automatiques.
+- Un bloc deja pose garde son octet de rotation : le recuperer et le repos
+  pour le remettre droit.
+
+## Cultures : `GrowthRate` est par STADE, `GrowthTimeInfo` est la somme (13/12)
+
+- **SYMPTOME** (vecu 13/12, baies hydroponiques) : l'infobulle de la baie
+  annonce 45 min (`GrowthTimeInfo: 45`) ; la pousse reelle dure 15 min.
+- **CAUSE** : le delai que le tick pose avant le stade suivant vaut
+  `GrowthRate x 20 ticks x 60 s` — une minute par unite, PAR STADE. La v1
+  faisait 45 = 15 + 30 sur deux stades ; reduire la baie a un seul stade en
+  gardant `GrowthRate: 15` a raccourci le cycle sans toucher l'infobulle.
+- **CORRECTIF** : un stade dure `GrowthRate` minutes ; `GrowthTimeInfo` est
+  la somme des `GrowthRate` de la chaine (convention vanilla : ble 20 + 20
+  affiche 40, mais 30 + 40 affiche 70). Contrôle : `scan_plant_chain`, code
+  `growthinfo` (prelaunch, avertissement), blocs AJOUTES seulement — la
+  vanille a ses propres ecarts (ElderberryStage1 : 74 affiche pour 34).
+
+## Culture : aucun etat d'alerte, seule la mort est visible (15/12)
+
+- **CONSTAT** (source décompilée, classe de base des blocs `PlantGrowing`) :
+  le tick exige lumière 3×3 au-dessus, température 15-35, fertilité du
+  matériau en dessous, énergie ; **l'O2 n'entre pas en compte**. En cas
+  d'échec, la **mort est programmée** (`OnDeath`), pas immédiate : le
+  bloc passe à `OnDeath` et c'est tout.
+- **CONSÉQUENCE** : impossible de faire clignoter un bloc « pendant »
+  qu'il manque quelque chose ; seul l'état d'échec (`OnDeath`) est
+  visible. Une baie sans énergie reste dans son état de pousse.
+- **CORRECTIF possible** : shader d'émission modulée par `_Time`
+  (`Frontier/BaieClignotant`, surface Standard) sur le bloc d'échec —
+  utilisé pour les lampes de `Frontier_BaieVide`.
+
+## Materiau PBR dans un bundle Unity : trois regles (14/12)
+
+- **Un PNG de normale importe en COULEUR rend plat.** L'importeur doit
+  etre passe en `TextureImporterType.NormalMap` AVANT le build
+  (`imp.textureType = ...; imp.SaveAndReimport()`). Sinon le shader lit
+  la normale comme une image et la surface reste lisse.
+- **Une carte metallic ecrase le reglage `_Metallic`.** Avec
+  `_MetallicGlossMap`, le slider est ignore : le facteur doit etre cuit
+  dans le canal R. Et un metal PUR (R=1) n'a pas de composante diffuse :
+  sans reflection probe ni ciel (apercu hors jeu, base peu eclairee) il
+  sort NOIR. Facteurs de jeu : acier 0,35, peinture 0,15, pierre 0,05.
+- **Smoothness = 1 - roughness**, dans le canal ALPHA de la carte
+  metallic ; Poliigon/ambientCG livrent les cartes separees : les
+  assembler une fois pour toutes (script `textures_pbr.py`).
+
+## Scintillement d'un modele de bloc : deux faces dans le meme plan (14/12)
+
+- **SYMPTOME** (vecu en jeu, baie hydroponique) : la baie scintille par
+  plaques entieres (moire), surtout sur les anneaux decoratifs.
+- **CAUSE** : z-fighting. Deux surfaces COPLANAIRES et visibles depuis le
+  meme cote se disputent le tampon de profondeur. C'est le cas de tout
+  anneau rapporte dont le rayon interieur egale le rayon de la coque, ou
+  dont la face superieure est au meme z qu'une autre piece.
+- **CORRECTIF** : regle unique — un decor depasse d'au moins 6 mm (rayon
+  ou z) ou bien il est ENTERRE (invisible). Les finitions de la meme
+  matiere deviennent des GRADINS du profil, pas des anneaux rapportes.
+  Controle : rendre le prefab en jeu ou en apercu et chercher la moire ;
+  les faces arriere-arriere (deux faces au meme plan, normales opposees)
+  sont inoffensives car l'une est cullee.
+
+## Modele de bloc fait dans Blender : trois pieges mesures (14/12)
+
+- **SYMPTOME** (vecu 14/12, baie hydroponique) : (a) un modele exporte
+  depuis Blender arrive a 24 858 sommets pour un bloc ; (b) une piece
+  n'apparait pas (plaque noire, on voit a travers) ; (c) le texte d'une
+  texture se lit a l'envers.
+- **CAUSE** : (a) un chanfrein (`bmesh.ops.bevel`) applique APRES coup sur
+  un volume de revolution bevel TOUTES les aretes, y compris les
+  facettes du tour (48 segments x 14 points = explosion) ; (b) le sens
+  des faces ne concorde plus avec les normales ecrites des qu'une
+  transformation de repere change la chiralite — Unity cule alors la
+  face et on voit l'interieur ; (c) l'importeur OBJ de Unity 2022
+  n'inverse PAS X (contrairement a ce qu'on suppose en venant d'UnityPy).
+- **CORRECTIF** : (a) placer les chanfreins DANS le profil (deux points
+  rapproches) et ne beveler que les boites ; (b) controler a l'export que
+  la normale geometrique (methode de Newell, robuste sur un quad non
+  plan) concorde avec la SOMME des normales de coin, et retourner la face
+  sinon ; (c) ecrire l'OBJ directement au repere Unity (x, z, -y) SANS
+  pre-miroir. Verifications : `C:/Dev/_frontier_tools/baie_blender.py`
+  (`blender --background --factory-startup --python baie_blender.py`,
+  `-- --rendu` pour un apercu EEVEE). Densite de reference des blocs
+  vanilla : 2 200-6 000 sommets.
+
+## Prefab de bundle : un materiau recree sous un nom pris EFFACE le precedent (13/12)
+
+- **SYMPTOME** (vecu 13/12, baies hydroponiques) : la tige du ble ne se
+  dessine pas dans la cuve (apercu Unity comme en jeu) ; le build Unity
+  reussit, aucun log au chargement du jeu.
+- **CAUSE** : deux materiaux construits sous le MEME NOM (`BaiePlante_..._Stem`,
+  teintes differentes). `AssetDatabase.CreateAsset` supprime l'asset
+  existant avant d'ecrire : le prefab deja construit garde un pointeur
+  NUL a la place du materiau efface. Le controle par prefab (au moment
+  de sa construction) ne voit rien — l'effacement vient APRES.
+- **CORRECTIF** : nommer chaque materiau par (texture, teinte, mode
+  alpha) — deux touches differentes ne partagent jamais de nom — et
+  controler les prefabs ECRITS en fin de build. Lecture du bundle :
+  rendus actifs seulement (un maillage de collision au rendu coupe, ex.
+  `Turbine_ColliderMesh` du GeneratorMST3, garde un emplacement vide
+  legitime). Contrôle : `scan_bundle_prefab_materials` (prelaunch,
+  avertissement ; UnityPy optionnel, bundles du jeu jamais ouverts).
+
+## Spawner de prefab : la tile entity NBT `Ents` ecrase le `SpawnClass` du bloc (14/12)
+
+- **SYMPTOME** : apres avoir change le `SpawnClass` des blocs spawners
+  (`EntitySpawner1` / `EntitySpawnerPlateThin` remplaces par des blocs
+  `Frontier_SpawnerAlienMonster`), les POI Kriel spawnees ne contenaient
+  toujours que les anciennes creatures (AlienAssassinGrey dit « Soldat »,
+  AlienAssassinRed dit « Assassin », Hexapod, etc.).
+- **CAUSE** : dans un `.epb`, chaque bloc spawner porte une tile entity
+  NBT dans le flux `_tail` (`Cnt` entier, `Ents` liste de classes separees
+  par des virgules, `Pos`, etc.). Au spawn, `MethodEditor` lit `Ents` et
+  choisit une classe dedans ; le `SpawnClass` du bloc n'est qu'un repli
+  quand aucune tile entity n'existe. Ces tile entities existent aussi sur
+  des blocs ESD auto-ID (ex. 4754/4764) et ne correspondent donc pas
+  toujours aux seuls blocs `EntitySpawner*`.
+- **CORRECTIF** : patcher les `Ents` dans le flux NBT `_tail` des `.epb`
+  (reconstruire le NBT a l'identique en ne changeant que la string `Ents`,
+  puis `bp._tail = ...; bp.save(backup=False)`), pas seulement les IDs de
+  blocs. Verifier ensuite par parsing NBT que tous les `Ents` visent la
+  classe voulue. Pour le scenario Frontier, 515 `Ents` de 19 prefabs Kriel
+  ont ete reecrits en `AlienMonster`.
+
+## Prefab d'entite custom : hitboxes obligatoires + attaque bouclee (14/12)
+
+- **SYMPTOME** : un AlienMonster (prefab de bundle custom) s'affiche et
+  marche, mais leve les bras et se fige en attaque ; impossible a tuer
+  (les tirs ne font rien).
+- **CAUSE** : (1) l'etat Animator `Attack` pointait sur `JumpStart`
+  (0,4 s, non boucle) : la derniere image est tenue pendant tout
+  `IsAttack`. (2) Le prefab custom n'avait aucun collider de hitbox : le
+  jeu detecte les impacts sur des colliders des os, layer 26
+  `EntityCollision`, tags `E_BP_Body` / `E_BP_Head`, avec un composant
+  `XRefE` (Assembly-CSharp) qui remonte l'entite via le `MBS_E` de la
+  racine (le prefab vanilla en porte sur Spine3, Upperarm/Forearm G/D et
+  Head). Sans eux, `RegisterControl` ne retrouve pas l'entite.
+- **CORRECTIF** : (1) clip d'attaque boucle (`loopTime`) qui joue
+  `JumpStart` aller/retour sur le haut du corps, jambes/root sur Idle2.
+  (2) ajouter sur les os les capsules/sphere + layer 26 + tags du jeu ;
+  dans le projet Unity, aligner `ProjectSettings/TagManager.asset` sur
+  les tags/layers du jeu (E_BP_Body = 20005, E_BP_Head = 20006) et creer
+  un stub `XRefE.cs` dans Assembly-CSharp (memes champs serialises
+  `RootTransformOverride`, `rootTransformInternal`) pour que le bundle
+  serialise le MonoScript `XRefE / Assembly-CSharp`.

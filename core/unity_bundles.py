@@ -124,6 +124,60 @@ def bundle_prefabs(path, motif: str = "") -> Dict[str, str]:
     return out
 
 
+def _emplacements_vides(ptr) -> int:
+    """Emplacements de materiau NON RESOLUS sous un Transform, descendants
+    compris. `ptr` = pointeur vers le Transform. Un rendu DESACTIVE (maillage
+    de collision : `Turbine_ColliderMesh` du GeneratorMST3 de Frontier) ou
+    pose sous un GameObject inactif ne dessine jamais : son emplacement vide
+    est legitime."""
+    n, a_voir, vus = 0, [ptr], set()
+    while a_voir:
+        ptr = a_voir.pop()
+        if not ptr.path_id or ptr.path_id in vus:
+            continue
+        vus.add(ptr.path_id)
+        go = ptr.read().m_GameObject.read()
+        if not go.m_IsActive:
+            continue
+        for p in go.m_Components:
+            c = p.read()
+            sorte = type(c).__name__
+            if sorte == "Transform":
+                a_voir.extend(c.m_Children)
+            elif (sorte in ("MeshRenderer", "SkinnedMeshRenderer")
+                  and c.m_Enabled):
+                n += sum(1 for m in c.m_Materials if not m.path_id)
+    return n
+
+
+def materiaux_manquants(bundle, prefabs) -> Dict[str, int]:
+    """{nom de prefab : emplacements de materiau non resolus} des prefabs de
+    `prefabs` (ensemble de noms) ; ceux absents du bundle sont omis.
+
+    Vecu 13/12 (baies hydroponiques de Frontier) : Unity EFFACE un materiau
+    recree sous un nom deja pris ; un prefab construit AVANT garde un
+    emplacement vide (pointeur nul) et la piece ne se dessine pas. Ni le
+    build Unity ni le jeu ne le disent : seule la lecture du bundle le montre."""
+    import UnityPy
+    env = UnityPy.load(str(bundle))
+    vus: Dict[str, int] = {}
+    for obj in env.objects:
+        if obj.type.name != "AssetBundle":
+            continue
+        for chemin, info in obj.read().m_Container:
+            if not chemin.lower().endswith(".prefab"):
+                continue
+            go = info.asset.read()
+            nom = go.m_Name
+            if nom not in prefabs or nom in vus:
+                continue
+            vus[nom] = 0
+            for p in go.m_Components:
+                if type(p.read()).__name__ == "Transform":
+                    vus[nom] += _emplacements_vides(p)
+    return vus
+
+
 def trouver_bundle(nom: str, racines) -> "object":
     """Chemin du bundle `nom` dans la premiere racine qui le contient
     (`<racine>/Bundles/nom` puis `<racine>/SharedData/Content/Bundles/nom`),
