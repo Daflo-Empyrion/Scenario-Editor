@@ -510,6 +510,9 @@ absentes (DLC/mod) ou une chirurgie qui demande l'éditeur de playfields.
 - **Controle** : les tests verifient la presence de
   `c.SetContent(neuf)` / `List<ItemStack>` et l'absence de retrait par
   `RemoveItems` dans les arbres generes.
+- **MAJ 1.21** : `IContainer.SetContent` est REFUSE aux scripts de dialogue
+  par la politique de securite du moteur — voir la section « 1.21 : ... » en
+  fin de fichier. Utiliser `RemoveItems` avec l'id brut de la pile.
 
 ## (historique) RemoveItems n'est PAS symetrique de AddItems
 - **Symptome** : un tri/vente « fonctionne » — les items apparaissent bien
@@ -3020,3 +3023,52 @@ Verifie le 13/12/2026 (client 1.20, config vanilla + chargement reel).
   un stub `XRefE.cs` dans Assembly-CSharp (memes champs serialises
   `RootTransformOverride`, `rootTransformInternal`) pour que le bundle
   serialise le MonoScript `XRefE / Assembly-CSharp`.
+
+## 1.21 : IContainer.SetContent refuse aux scripts de dialogue (+ write gate)
+
+- **SYMPTOME** : depuis 1.21, un dialogue dont un script appelle
+  `IContainer.SetContent` ne compile plus : « Script rejected by the ...
+  security policy ... 'Eleon.Modding.IContainer.SetContent' is not part of
+  the scripting API » -> l'etat et les etats connectes sont rejetes (console
+  vide / fonctions muettes).
+- **CAUSE** : la 1.21 introduit une politique de securite sur les scripts de
+  dialogue/terminaux/missions. `IContainer.AddItems` est redirige
+  automatiquement par le moteur vers `API_AddItemsCompat` (write gate +
+  journal de recompense) ; `SetContent` est refuse (aucune redirection) ;
+  `RemoveItems` reste autorise (compare l'id brut de la pile, celui de
+  `GetContent`). Les ecritures (`AddItem`, `RemoveItem`, `AddItems`,
+  `MoveItems`, `SetLPCredit`, `OpenTraderWindow`, `OpenHtmlWindow`...) sont
+  ignorees hors dialogue actif (callbacks `CallLater`, dialogues de fond,
+  callback client update). Aussi refuses : `LockStructureDevice`,
+  `GetPathFor`, `BeginInvoke`/`EndInvoke`, et les namespaces `System.IO`,
+  `System.Net`, `System.Reflection`, `System.Diagnostics`,
+  `System.Threading`, `System.Runtime.InteropServices`.
+- **CORRECTIF** : retirer `SetContent` des scripts ; pour un retrait, utiliser
+  `IContainer.RemoveItems` avec l'id brut d'une pile lu par `GetContent` et
+  mesurer le retrait par difference de stock ; `AddItems` reste utilisable
+  (redirige par le moteur). Verifier
+  `DialogueSystem.Instance.IsRunning()` avant toute ecriture differee et ne
+  plus compter sur une boucle `CallLater` de fond : les ecritures hors
+  dialogue actif sont ignorees sur 1.21.
+- **CONTROLE** : `scan_dialogue_script_security` (config_hygiene +
+  launch_check, erreur) sur les champs script de `Dialogues.ecf`.
+- **NOTE 1.21** : la validation serveur des recompenses de dialogue
+  (`DialogueRewards`) journalise les recompenses dont le nom n'apparait pas
+  dans le texte du dialogue (comportement partage avec la vanille) ; pas de
+  blocage cote client.
+
+## Output de dialogue : le texte localise est une chaine interpolee C#
+
+- **SYMPTOME** : `error CS0103: The name 'X' does not exist in the current
+  context` au chargement d'un etat, alors que `Dialogues.ecf` ne contient
+  aucune reference `X`.
+- **CAUSE** : le moteur resout la cle `Output:` via `Dialogues.csv` AVANT de
+  compiler, puis l'injecte dans `return $"...";` : chaque `{Nom}` du texte
+  localise est une expression C# compilee. Un gabarit de traduction qui fige
+  ou perd un placeholder fait echouer tout l'arbre compile.
+- **CORRECTIF** : verifier les sorties resolues apres localisation (chaque
+  placeholder attendu present, cles distinctes par variante) et regenerer
+  les dialogues ; la fusion CSV doit relire par enregistrements (les champs
+  traduits peuvent contenir des sauts de ligne) et citer les sauts de ligne.
+- **CONTROLE** : tests de localisation des gabarits (slots repetes, cles
+  distinctes) et relecture CSV par enregistrements.

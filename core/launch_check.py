@@ -972,6 +972,7 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                                      scan_dialogue_fonctions_manquantes,
                                      scan_dialogue_functions,
                                      scan_dialogue_option_cap,
+                                     scan_dialogue_script_security,
                                      scan_dialogues_localisation,
                                      scan_status_effect_references,
                                      scan_status_effect_modify_contract,
@@ -2269,6 +2270,24 @@ def _check_hygiene(root: Path, vanilla_content: str = "") -> list[LaunchIssue]:
                 "craftable, comme RE2) — retouche : "
                 "C:/Dev/_frontier_tools/serre_hydro.py (_retoucher_cristaux) ; "
                 "scan : core/config_hygiene.py : scan_cristaux_semis"))
+
+    # Politique de securite des scripts de dialogue (1.21) : un appel refuse
+    # fait rejeter tout l'assemblage compile de l'etat et des etats
+    # connectes (console vide / fonction muette).
+    securite = scan_dialogue_script_security(root)
+    if securite:
+        issues.append(LaunchIssue(
+            check="hygiene", path="Content/Configuration/Dialogues.ecf",
+            line=0, severity="error",
+            message=f"{len(securite)} appel(s) refuse(s) par la politique de "
+                    f"securite des scripts de dialogue "
+                    f"({', '.join(f'{d} : {c}' for d, c, _ in securite[:4])}"
+                    f"{' ...' if len(securite) > 4 else ''}) : le moteur rejette "
+                    f"l'assemblage compile de l'etat et des etats connectes",
+            fix="retirer IContainer.SetContent des scripts de dialogue "
+                "(utiliser IContainer.RemoveItems avec l'id brut d'une pile "
+                "lue par GetContent) ; scan : core/config_hygiene.py : "
+                "scan_dialogue_script_security"))
     return issues
 
 

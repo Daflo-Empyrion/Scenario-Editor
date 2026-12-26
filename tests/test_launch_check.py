@@ -3821,6 +3821,38 @@ def test_dialogue_option_cap_is_flagged(tmp_path):
         1, "warning", True)
 
 
+def test_dialogue_script_security_setcontent(tmp_path):
+    """1.21 : IContainer.SetContent n'est plus dans l'API de script des
+    dialogues ; le moteur rejette l'assemblage compile (etat + connectes).
+    RemoveItems et AddItems (redirige) restent autorises."""
+    from core.config_hygiene import scan_dialogue_script_security
+    from core.launch_check import _check_hygiene
+
+    root = _build_scenario(tmp_path)
+    d = root / "Content" / "Configuration"
+    d.mkdir(parents=True)
+    nl = chr(10)
+    sain = nl.join([
+        "{ +Dialogue Name: Dialogue_Sain",
+        '  Functions: "int F(IContainer c, int id) { '
+        'c.RemoveItems(id, 1); return c.AddItems(id, 1); }"',
+        "}",
+    ])
+    fautif = nl.join([
+        "{ +Dialogue Name: Dialogue_Refuse",
+        '  Functions: "void G(IContainer c, List<ItemStack> l) { '
+        'c.SetContent(l); }"',
+        "}",
+    ])
+    (d / "Dialogues.ecf").write_text(sain + nl + fautif, encoding="utf-8")
+    r = scan_dialogue_script_security(root)
+    assert [(x[0], x[1]) for x in r] == [("Dialogue_Refuse", "setcontent")]
+    issues = [i for i in _check_hygiene(root)
+              if "politique de securite" in i.message]
+    assert (len(issues), issues[0].severity, bool(issues[0].fix)) == (
+        1, "error", True)
+
+
 def test_status_effect_references_manquantes(tmp_path):
     """Vecu 13/12 (serums de combat) : un Buff consomme, une cure Debuff
     ou une reference interne (OnExpired, Mutex, Actions: buff()) qui ne

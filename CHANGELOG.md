@@ -8,6 +8,17 @@ Depuis la **2.6.0**, l'entree du CHANGELOG est la source des notes de
 release : le pipeline l'extrait (`tools/changelog_excerpt.py`) pour remplir le
 titre et le corps du brouillon GitHub. Ecrire l'entree AVANT de taguer.
 
+## [Unreleased]
+
+### Corrections
+- **`scan_dialogue_script_security`** (config_hygiene + launch_check, erreur) :
+  détecte dans les champs script de `Dialogues.ecf` les appels refusés par la
+  politique de sécurité d'Empyrion 1.21 (`IContainer.SetContent`,
+  `LockStructureDevice`, `GetPathFor`, `BeginInvoke`/`EndInvoke`) et les
+  namespaces interdits (`System.IO`, `Net`, `Reflection`, `Diagnostics`,
+  `Threading`, `Runtime.InteropServices`). Le moteur rejette alors tout
+  l'assemblage compilé de l'état et des états connectés.
+
 ## [2.12.0] — 2026-12-15
 
 *Contrôles pré-lancement étendus (PDA, effets, cultures, bundles), sauvegarde vérifiée*

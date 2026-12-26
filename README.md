@@ -322,7 +322,9 @@ Un bouton, une reponse : **le jeu va-t-il charger ton scenario ?**
 - **Dialogues et ECF** : appels de fonctions nus, cles dupliquees, etats ou
   fonctions manquants, blocs non refermes, valeurs ECF coupees, menu de plus
   de 12 options (les suivantes sont invisibles, sans erreur), cle de dialogue
-  sans ligne FR/EN/DE/RU dans `Dialogues.csv` (cle brute affichee)
+  sans ligne FR/EN/DE/RU dans `Dialogues.csv` (cle brute affichee), appel
+  refuse par la politique de securite des scripts 1.21 (`IContainer.SetContent`,
+  namespaces interdits — tout l'etat compile est rejete)
 - **PDA, secteurs, POI** : activations sans cible, cles de niveau tache,
   en-tete de galaxie, composition des secteurs, POI spatiaux multiples, POI
   sans prefab, `Probability` invalide, deux chapitres de meme titre, contrat
@@ -751,7 +753,9 @@ One button, one answer: **is the game going to load your scenario?**
 - **Dialogues and ECF**: bare function calls, duplicate keys, missing states
   or functions, unclosed blocks, truncated ECF values, a menu with more than
   12 options (the rest never shows, with no error), a dialogue key with no
-  FR/EN/DE/RU row in `Dialogues.csv` (raw key displayed)
+  FR/EN/DE/RU row in `Dialogues.csv` (raw key displayed), a call refused by the
+  1.21 script security policy (`IContainer.SetContent`, forbidden namespaces —
+  the whole compiled state is rejected)
 - **PDA, sectors, POIs**: activations with no target, task-level keys, galaxy
   header, sector composition, multiple space POIs, POI without prefab,
   invalid `Probability`, two chapters with the same title, the action

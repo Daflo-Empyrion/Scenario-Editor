@@ -964,6 +964,54 @@ def scan_dialogue_functions(scenario: Path) -> list:
     return out
 
 
+_SRC_SECURITE = re.compile(
+    r"^\s*(?:Functions|Execute|Output|Input|OptionExecute_\d+"
+    r"|NextIf(?:_\d+)?|OptionIf(?:_\d+)?)\s*:")
+_SETCONTENT_RE = re.compile(r"\.\s*SetContent\s*\(")
+_MEMBRE_REFUSE_RE = re.compile(
+    r"\.\s*(LockStructureDevice|GetPathFor|BeginInvoke|EndInvoke)\s*\(")
+_NS_REFUSEE_RE = re.compile(
+    r"\bSystem\.(?:IO|Net|Reflection|Diagnostics|Threading"
+    r"|Runtime\.InteropServices)\b")
+
+
+def scan_dialogue_script_security(scenario: Path) -> list:
+    """[(dialogue, code, detail)] des appels refuses par la politique de
+    securite des scripts de dialogue (Empyrion 1.21).
+
+    - 'setcontent' : IContainer.SetContent n'est plus dans l'API de script
+      des dialogues. Le moteur rejette l'assemblage compile de l'etat (et
+      des etats connectes) : « Script rejected by the '...' security
+      policy » -> le dialogue ne s'ouvre/ne s'execute plus. AddItems est
+      redirige automatiquement par le moteur, RemoveItems reste autorise.
+    - 'membre' : LockStructureDevice (IPlayfield), GetPathFor
+      (IApplication), BeginInvoke/EndInvoke (invocation asynchrone).
+    - 'namespace' : System.IO/Net/Reflection/Diagnostics/Threading/
+      Runtime.InteropServices sont interdits dans les scripts.
+    """
+    path = Path(scenario) / "Content" / "Configuration" / "Dialogues.ecf"
+    if not path.is_file():
+        return []
+    out: list = []
+    dlg = ""
+    for i, ln in enumerate(path.read_bytes().decode(
+            "utf-8", errors="replace").splitlines(), 1):
+        m = _DIALOGUE_RE.match(ln)
+        if m:
+            dlg = m.group(1).strip()
+            continue
+        if not _SRC_SECURITE.match(ln):
+            continue
+        if _SETCONTENT_RE.search(ln):
+            out.append((dlg, "setcontent", f"ligne {i}"))
+        for m2 in _MEMBRE_REFUSE_RE.finditer(ln):
+            out.append((dlg, "membre", f"{m2.group(1)} ligne {i}"))
+        m3 = _NS_REFUSEE_RE.search(ln)
+        if m3:
+            out.append((dlg, "namespace", f"{m3.group(0)} ligne {i}"))
+    return out
+
+
 def scan_ecf_valeurs_coupees(scenario: Path) -> list:
     """[(fichier, ligne)] : valeur ECF non refermee sur sa propre ligne.
 
