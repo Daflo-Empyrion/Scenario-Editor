@@ -26,6 +26,16 @@ systeme de securite qui preserve tes scenarios d'origine.
 Documentation complete : `wiki_app_fr.md` (ou `wiki_app_en.md`), consultables
 aussi depuis le menu Aide de l'application.
 
+> **Nouveautes 2.12.1 — controle pre-lancement : scripts de dialogue refuses par la securite d'Empyrion 1.21** :
+> le bilan signale en erreur tout appel refuse par la politique de securite des
+> scripts de dialogue d'Empyrion 1.21 dans `Dialogues.ecf` :
+> `IContainer.SetContent`, `LockStructureDevice`, `GetPathFor`,
+> `BeginInvoke`/`EndInvoke`, et les namespaces interdits (`System.IO`, `Net`,
+> `Reflection`, `Diagnostics`, `Threading`, `Runtime.InteropServices`). Un seul
+> appel refuse fait rejeter tout l'assemblage compile de l'etat et des etats
+> connectes (dialogue vide ou muet) ; le controle pointe le dialogue fautif
+> avant le lancement.
+
 > **Nouveautes 2.12.0 — controles pre-lancement : PDA, effets, cultures, modeles ; sauvegarde verifiee** :
 > le bilan couvre desormais le **PDA** (deux chapitres de meme titre = crash
 > au chargement ; action sans `Description`, `InventoryContainsCountOfItem`
@@ -472,6 +482,15 @@ its own), and a safety system that preserves your original scenarios.
 
 Full documentation: `wiki_app_en.md` (or `wiki_app_fr.md`), also available
 from the application's Help menu.
+
+> **What's new in 2.12.1 — pre-launch check: dialogue scripts rejected by the Empyrion 1.21 security policy**:
+> the report flags as an error any call refused by Empyrion 1.21's dialogue
+> script security policy in `Dialogues.ecf`: `IContainer.SetContent`,
+> `LockStructureDevice`, `GetPathFor`, `BeginInvoke`/`EndInvoke`, and forbidden
+> namespaces (`System.IO`, `Net`, `Reflection`, `Diagnostics`, `Threading`,
+> `Runtime.InteropServices`). A single refused call makes the engine reject the
+> whole compiled state and connected states (silent or empty dialogue); the
+> check points to the faulty dialogue before launch.
 
 > **What's new in 2.12.0 — pre-launch checks: PDA, effects, crops, models; save games verified**:
 > the check now covers the **PDA** (two chapters with the same title = crash

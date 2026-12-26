@@ -8,16 +8,27 @@ Depuis la **2.6.0**, l'entree du CHANGELOG est la source des notes de
 release : le pipeline l'extrait (`tools/changelog_excerpt.py`) pour remplir le
 titre et le corps du brouillon GitHub. Ecrire l'entree AVANT de taguer.
 
-## [Unreleased]
+## [2.12.1] — 2026-12-26
 
-### Corrections
-- **`scan_dialogue_script_security`** (config_hygiene + launch_check, erreur) :
-  détecte dans les champs script de `Dialogues.ecf` les appels refusés par la
-  politique de sécurité d'Empyrion 1.21 (`IContainer.SetContent`,
-  `LockStructureDevice`, `GetPathFor`, `BeginInvoke`/`EndInvoke`) et les
-  namespaces interdits (`System.IO`, `Net`, `Reflection`, `Diagnostics`,
-  `Threading`, `Runtime.InteropServices`). Le moteur rejette alors tout
-  l'assemblage compilé de l'état et des états connectés.
+*Contrôle pré-lancement : scripts de dialogue refusés par la sécurité d'Empyrion 1.21*
+
+### Contrôles pré-lancement
+
+- **`scan_dialogue_script_security`** (erreur) : détecte dans les champs
+  script de `Dialogues.ecf` les appels refusés par la politique de sécurité
+  d'Empyrion 1.21 (`IContainer.SetContent`, `LockStructureDevice`,
+  `GetPathFor`, `BeginInvoke`/`EndInvoke`) et les namespaces interdits
+  (`System.IO`, `Net`, `Reflection`, `Diagnostics`, `Threading`,
+  `Runtime.InteropServices`). Un seul appel refusé fait rejeter tout
+  l'assemblage compilé de l'état et des états connectés par le moteur
+  (dialogue vide ou muet) — le bilan le signale avant le lancement.
+
+### Documentation
+
+- **README bilingue et `docs/limites_moteur.md`** : la politique de sécurité
+  des scripts de dialogue d'Empyrion 1.21 (`IContainer.SetContent` refusé,
+  écritures ignorées hors dialogue actif, interpolation C# des sorties
+  localisées) est documentée.
 
 ## [2.12.0] — 2026-12-15
 
